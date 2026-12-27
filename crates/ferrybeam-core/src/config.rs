@@ -195,6 +195,9 @@ pub struct Tuning {
     /// How often the mailbox is read while running (desktop devices have
     /// no push). Design: about a minute.
     pub mailbox_poll_interval: Duration,
+    /// How often the server is asked about this device's plan while
+    /// running. 6 hours.
+    pub plan_refresh_interval: Duration,
     /// First delay before retrying a failed registration or delivery.
     pub server_retry_min: Duration,
     /// Longest delay between retries (exponential backoff).
@@ -267,6 +270,7 @@ impl Default for Tuning {
             server_register_timeout: Duration::from_secs(3),
             server_request_timeout: Duration::from_secs(15),
             mailbox_poll_interval: Duration::from_secs(60),
+            plan_refresh_interval: Duration::from_secs(6 * 3600),
             server_retry_min: Duration::from_secs(2),
             server_retry_max: Duration::from_secs(300),
             wake_interval: Duration::from_secs(120),

@@ -27,6 +27,8 @@ pub struct Inner {
     pub device_limiter: RateLimiter<DeviceId>,
     /// Per-sender wake limiter.
     pub wake_limiter: RateLimiter<DeviceId>,
+    /// Per-device limiter of attempts to redeem a code.
+    pub redeem_limiter: RateLimiter<DeviceId>,
     /// Push queue.
     pub push: PushDispatcher,
     /// Real client address resolution.
@@ -42,6 +44,7 @@ impl AppState {
         let ip_limiter = RateLimiter::new(rl.ip_per_minute, rl.ip_burst);
         let device_limiter = RateLimiter::new(rl.device_per_minute, rl.device_burst);
         let wake_limiter = RateLimiter::new(rl.wake_per_minute, rl.wake_burst);
+        let redeem_limiter = RateLimiter::new(rl.redeem_per_minute, rl.redeem_burst);
         let ip_resolver = ClientIpResolver::new(
             &config.server.trusted_proxy_header,
             &config.server.trusted_proxies,
@@ -54,6 +57,7 @@ impl AppState {
             ip_limiter,
             device_limiter,
             wake_limiter,
+            redeem_limiter,
             push,
             ip_resolver,
             cors,

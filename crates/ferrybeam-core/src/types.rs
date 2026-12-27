@@ -800,6 +800,17 @@ pub struct ServerStatus {
     pub pending_deliveries: u64,
 }
 
+/// The paid plan ("Plus") that covers this device's group, see
+/// `Node::plan`. The server decides who is covered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Plan {
+    /// When the plan ends, Unix milliseconds.
+    pub expires_at_ms: u64,
+    /// Largest file that may travel over the official relay under the
+    /// plan. `None` = the built-in cap.
+    pub relay_file_cap: Option<u64>,
+}
+
 /// Phase of an upload, see [`Event::UploadProgress`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -843,6 +854,8 @@ pub enum Event {
     },
     /// The member list or a member's name/platform changed.
     CircleChanged,
+    /// What `Node::plan` returns changed.
+    PlanChanged,
     /// Progress of a download on this device.
     TransferProgress {
         /// File item.

@@ -13,11 +13,12 @@ use axum::{
 use ferrybeam_api::{
     limits::MAX_PUSH_TOKEN_BYTES,
     types::{
-        b64_encode, AckRequest, AckResponse, DeviceId, MailboxMessage, MailboxPage,
-        PostEnvelopeResponse, PushPayload, RegisterDeviceRequest, RegisterDeviceResponse,
-        ServerLimits, WakeResponse,
+        b64_encode, AckRequest, AckResponse, DeviceId, MailboxMessage, MailboxPage, Plan,
+        PostEnvelopeResponse, PushPayload, RedeemRequest, RedeemResponse, RegisterDeviceRequest,
+        RegisterDeviceResponse, ServerLimits, WakeResponse,
     },
-    HEADER_RELAY_ENDPOINT_ID, HEADER_RELAY_ENDPOINT_ID_DEPRECATED,
+    ErrorCode, HEADER_RELAY_ENDPOINT_ID, HEADER_RELAY_ENDPOINT_ID_DEPRECATED,
+    HEADER_RELAY_RX_BURST, HEADER_RELAY_RX_RATE,
 };
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -27,6 +28,7 @@ use crate::{
     db::{DeliverOutcome, DeviceRecord, PushTarget, UpsertOutcome, WakeOutcome},
     error::ApiError,
     middleware::AuthedDevice,
+    plan::{normalize_code, RedeemOutcome},
     push::PushMessage,
     state::AppState,
 };
@@ -48,6 +50,15 @@ fn server_limits(state: &AppState) -> ServerLimits {
         max_mailbox_bytes: limits.max_mailbox_bytes,
         mailbox_ttl_secs: limits.mailbox_ttl_secs,
         max_allow_entries: limits.max_allow_entries,
+    }
+}
+
+/// A plan as devices are told about it.
+fn plan_body(state: &AppState, expires_at_ms: u64) -> Plan {
+    let cap = state.config.plan.relay_file_cap_bytes;
+    Plan {
+        expires_at_ms,
+        relay_file_cap_bytes: (cap > 0).then_some(cap),
     }
 }
 
@@ -147,10 +158,38 @@ pub async fn put_device(
             ));
         }
     };
+    let plan = state.db.plan_expiry(device, state.clock.now_ms()).await?;
     Ok(Json(RegisterDeviceResponse {
         created,
         limits: server_limits(&state),
+        plan: plan.map(|expires| plan_body(&state, expires)),
     }))
+}
+
+/// `POST /v1/plan/redeem`
+pub async fn redeem(
+    State(state): State<AppState>,
+    Extension(AuthedDevice(device)): Extension<AuthedDevice>,
+    body: Bytes,
+) -> Result<Json<RedeemResponse>, ApiError> {
+    let request: RedeemRequest = parse_json(&body)?;
+    let now_ms = state.clock.now_ms();
+    if let Err(retry) = state.redeem_limiter.check(device, now_ms) {
+        return Err(ApiError::rate_limited(retry, "too many attempts"));
+    }
+    let invalid = || ApiError::new(ErrorCode::InvalidCode, "the code is not valid");
+    // The code itself is never logged.
+    let code = normalize_code(&request.code).ok_or_else(invalid)?;
+    match state.db.redeem_code(device, code, now_ms).await? {
+        RedeemOutcome::Redeemed { expires_at_ms } => {
+            info!(device = %device.fmt_short(), expires_at_ms, "code redeemed");
+            Ok(Json(RedeemResponse {
+                plan: plan_body(&state, expires_at_ms),
+            }))
+        }
+        RedeemOutcome::InvalidCode => Err(invalid()),
+        RedeemOutcome::NotRegistered => Err(ApiError::not_found("this device is not registered")),
+    }
 }
 
 /// `DELETE /v1/device`
@@ -369,28 +408,43 @@ pub async fn relay_auth(State(state): State<AppState>, headers: HeaderMap) -> Re
         .or_else(|| headers.get(HEADER_RELAY_ENDPOINT_ID_DEPRECATED))
         .and_then(|v| v.to_str().ok())
         .and_then(|v| DeviceId::from_hex(v.trim()).ok());
-    let allowed = match endpoint {
-        Some(device) => match state.db.is_registered(device, state.clock.now_ms()).await {
-            Ok(registered) => {
-                debug!(endpoint = %device.fmt_short(), registered, "relay access check");
-                registered
-            }
-            Err(e) => {
-                // Fail closed, but with a 5xx so that it is visible as a fault
-                // rather than as a denial.
-                return ApiError::from(e).into_response();
-            }
-        },
+    let now_ms = state.clock.now_ms();
+    // Fail closed on a database error, but with a 5xx so that it is visible
+    // as a fault rather than as a denial.
+    let (allowed, covered) = match endpoint {
+        Some(device) => {
+            let registered = match state.db.is_registered(device, now_ms).await {
+                Ok(registered) => registered,
+                Err(e) => return ApiError::from(e).into_response(),
+            };
+            let covered = registered
+                && match state.db.plan_expiry(device, now_ms).await {
+                    Ok(plan) => plan.is_some(),
+                    Err(e) => return ApiError::from(e).into_response(),
+                };
+            debug!(endpoint = %device.fmt_short(), registered, covered, "relay access check");
+            (registered, covered)
+        }
         None => {
             debug!("relay access check without a valid endpoint id");
-            false
+            (false, false)
         }
     };
-    (
+    let mut response = (
         [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
         if allowed { "true" } else { "false" },
     )
-        .into_response()
+        .into_response();
+    // A covered device is read from at the plan's rate.
+    let plan = &state.config.plan;
+    if covered && plan.relay_rx_bytes_per_second > 0 {
+        let headers = response.headers_mut();
+        headers.insert(HEADER_RELAY_RX_RATE, plan.relay_rx_bytes_per_second.into());
+        if plan.relay_rx_burst_bytes > 0 {
+            headers.insert(HEADER_RELAY_RX_BURST, plan.relay_rx_burst_bytes.into());
+        }
+    }
+    response
 }
 
 /// Fallback for unknown paths.

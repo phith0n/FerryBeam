@@ -81,8 +81,8 @@ use crate::{
     error::{ErrorBody, ErrorCode},
     paths,
     types::{
-        AckRequest, AckResponse, DeviceId, MailboxPage, PostEnvelopeResponse,
-        RegisterDeviceRequest, RegisterDeviceResponse, WakeResponse,
+        AckRequest, AckResponse, DeviceId, MailboxPage, PostEnvelopeResponse, RedeemRequest,
+        RedeemResponse, RegisterDeviceRequest, RegisterDeviceResponse, WakeResponse,
     },
     HEADER_SERVER_TIME,
 };
@@ -510,6 +510,22 @@ impl Client {
     pub async fn wake(&self, recipient: DeviceId) -> Result<WakeResponse, ClientError> {
         let response = self
             .send(Method::POST, &paths::wake(&recipient), Bytes::new(), None)
+            .await?;
+        read_json(response)
+    }
+
+    /// `POST /v1/plan/redeem` – applies an activation code to this device's
+    /// group and returns the resulting plan. The device must be registered.
+    ///
+    /// Errors: `invalid_code` (unknown, expired or used up), `not_found`
+    /// (this device is not registered), `rate_limited`.
+    pub async fn redeem_code(&self, code: &str) -> Result<RedeemResponse, ClientError> {
+        let request = RedeemRequest {
+            code: code.to_string(),
+        };
+        let body = serde_json::to_vec(&request).expect("request serialises");
+        let response = self
+            .send(Method::POST, paths::PLAN_REDEEM, body.into(), Some(JSON))
             .await?;
         read_json(response)
     }

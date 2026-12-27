@@ -58,7 +58,7 @@ pub use node::{EventStream, Node, PairingRequestInfo, MAX_FILES_PER_SEND, MAX_TI
 pub use ticket::TicketKind;
 pub use types::{
     Circle, CleanupReport, CleanupRule, ConnState, Conversation, Delivery, DeliveryState, DeviceId,
-    DeviceInfo, Event, FileItem, FileState, ItemContent, ItemId, Member, Platform, Recipient,
+    DeviceInfo, Event, FileItem, FileState, ItemContent, ItemId, Member, Plan, Platform, Recipient,
     RelayChoice, RelayPolicy, Scope, SendTo, ServerStatus, Settings, SlowFiles, StorageUsage,
     TimelineItem, Upload, UploadState,
 };

@@ -33,8 +33,8 @@ use crate::{
     ticket::{PairingTicket, TicketKind},
     types::{
         Circle, CleanupReport, CleanupRule, ConnState, Conversation, DeviceId, DeviceInfo, Event,
-        FileState, ItemContent, ItemId, Member, Platform, RelayChoice, RelayPolicy, Scope, SendTo,
-        ServerStatus, Settings, SlowFiles, StorageUsage, TimelineItem, Upload,
+        FileState, ItemContent, ItemId, Member, Plan, Platform, RelayChoice, RelayPolicy, Scope,
+        SendTo, ServerStatus, Settings, SlowFiles, StorageUsage, TimelineItem, Upload,
     },
     xfer::{self, DownloadHandle},
 };
@@ -1719,6 +1719,22 @@ impl Node {
             net.check_relay_return();
         }
         crate::sync::request_check_all(&self.inner, "asked");
+        server_link::refresh_plan(&self.inner);
+    }
+
+    /// The paid plan that covers this device's group right now, or `None`.
+    /// It comes from the server in use and is remembered across restarts
+    /// until it ends; [`Event::PlanChanged`] says when it changed.
+    pub fn plan(&self) -> Option<Plan> {
+        server_link::plan(&self.inner)
+    }
+
+    /// Applies an activation code to this device's group and returns the
+    /// plan it then has. The other devices of the group learn it from the
+    /// server by themselves. Errors: `InvalidCode` (unknown, expired or
+    /// used up), `Unsupported` (no server in use), `Network`.
+    pub async fn redeem_code(&self, code: &str) -> Result<Plan> {
+        server_link::redeem(&self.inner, code).await
     }
 
     /// Attaches the platform's Bluetooth driver. Does nothing unless

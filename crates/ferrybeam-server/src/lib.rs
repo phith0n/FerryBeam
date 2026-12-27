@@ -33,6 +33,7 @@ pub mod cors;
 pub mod db;
 pub mod error;
 pub mod middleware;
+pub mod plan;
 pub mod push;
 pub mod ratelimit;
 pub mod realip;
@@ -131,6 +132,7 @@ pub fn build_routers(state: AppState) -> (Router, Option<Router>) {
         .route("/v1/mailbox/ack", post(routes::ack_mailbox))
         .route("/v1/mailbox/{recipient}", post(routes::post_mailbox))
         .route("/v1/wake/{recipient}", post(routes::wake))
+        .route("/v1/plan/redeem", post(routes::redeem))
         .route_layer(from_fn_with_state(
             state.clone(),
             middleware::authenticate_layer,
@@ -178,6 +180,7 @@ pub async fn run_cleanup(state: &AppState) -> Result<CleanupStats, DbError> {
     state.ip_limiter.prune(now_ms);
     state.device_limiter.prune(now_ms);
     state.wake_limiter.prune(now_ms);
+    state.redeem_limiter.prune(now_ms);
     Ok(stats)
 }
 

@@ -54,11 +54,16 @@ use crate::{
     node::{lock, Inner},
     roster::Hello,
     sys::time::{self, Instant},
-    types::{ConnState, DeviceId, Event, ItemId, RelayPolicy, ServerStatus},
+    types::{ConnState, DeviceId, Event, ItemId, Plan, RelayChoice, RelayPolicy, ServerStatus},
 };
 
 /// Settings key of the push registration (JSON of [`PushRegistration`]).
 pub(crate) const PUSH_TOKEN_KEY: &str = "push_token";
+/// Settings key of the plan the server last reported (JSON of [`SavedPlan`]).
+const PLAN_KEY: &str = "plan";
+/// Coming to the foreground asks about the plan again when the last answer
+/// is older than this.
+const PLAN_RECHECK_MIN: Duration = Duration::from_secs(300);
 /// Envelopes requested per mailbox page.
 const FETCH_PAGE: u32 = 100;
 /// Operations created within this window go out in one envelope.
@@ -94,8 +99,23 @@ struct Registration {
     token: Option<PushRegistration>,
 }
 
+/// The plan a server last reported for this device, and which server.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct SavedPlan {
+    server: String,
+    expires_at_ms: u64,
+    #[serde(default)]
+    relay_file_cap: Option<u64>,
+}
+
 struct LinkState {
     client: Option<(String, Client)>,
+    /// What the server last said about the plan (kept in the settings).
+    plan: Option<SavedPlan>,
+    /// When the server last answered a registration.
+    plan_asked: Option<Instant>,
+    /// When to register again only to learn the plan.
+    plan_refresh_at: Option<Instant>,
     /// `None` = not registered (with the current client).
     registered: Option<Registration>,
     /// Members or push token may have changed.
@@ -128,6 +148,9 @@ impl Default for LinkState {
     fn default() -> Self {
         Self {
             client: None,
+            plan: None,
+            plan_asked: None,
+            plan_refresh_at: None,
             registered: None,
             dirty: true,
             register_failures: 0,
@@ -336,8 +359,12 @@ async fn register_now(inner: &Arc<Inner>, client: &Client) -> std::result::Resul
         .map_err(Failure::Server)?;
     bump(&inner.server.stats.registrations);
     let limit = usize::try_from(response.limits.max_envelope_bytes).unwrap_or(usize::MAX);
+    note_plan(inner, response.plan);
     let kick_relay = {
         let mut st = lock(&inner.server.state);
+        let now = Instant::now();
+        st.plan_asked = Some(now);
+        st.plan_refresh_at = Some(now + inner.cfg.tuning.plan_refresh_interval);
         st.registered = Some(want);
         st.dirty = false;
         st.register_failures = 0;
@@ -380,6 +407,9 @@ fn note_register_failure(inner: &Inner, failure: &Failure, net_running: bool) {
     st.register_failures += 1;
     let wait = backoff(inner, st.register_failures);
     st.register_retry_at = Some(Instant::now() + wait);
+    if st.plan_refresh_at.is_some() {
+        st.plan_refresh_at = st.register_retry_at;
+    }
     if net_running || st.registered.is_none() {
         st.relay_kick = true;
     }
@@ -432,6 +462,126 @@ pub(crate) async fn register_before_shutdown(inner: &Arc<Inner>) {
     });
     let limit = SHUTDOWN_REGISTER_TIMEOUT + Duration::from_millis(200);
     let _ = time::timeout(limit, task).await;
+}
+
+/// Takes in what the server says about this device's plan.
+fn note_plan(inner: &Arc<Inner>, plan: Option<api::Plan>) {
+    let new = plan.map(|p| SavedPlan {
+        server: inner.server_url().unwrap_or_default(),
+        expires_at_ms: p.expires_at_ms,
+        relay_file_cap: p.relay_file_cap_bytes,
+    });
+    let was_covered = self::plan(inner).is_some();
+    {
+        let mut st = lock(&inner.server.state);
+        if st.plan == new {
+            return;
+        }
+        st.plan = new.clone();
+    }
+    let saved = new.as_ref().and_then(|p| serde_json::to_string(p).ok());
+    if let Err(e) = inner.store.set_setting(PLAN_KEY, saved.as_deref()) {
+        warn!("the plan could not be saved: {e}");
+    }
+    inner.bump_policy();
+    inner.emit(Event::PlanChanged);
+    if !was_covered && self::plan(inner).is_some() {
+        info!("this device is covered by a plan now");
+        // The official relay picks a connection's speed when the device
+        // connects: connect again.
+        let running = inner.net().is_some_and(|net| net.relay_enabled);
+        if running && inner.settings().relay == RelayChoice::Official {
+            let node = inner.clone();
+            inner.rt.spawn(async move {
+                if let Err(e) = net::restart(&node).await {
+                    warn!("reconnecting for the plan failed: {e}");
+                }
+            });
+        }
+    }
+}
+
+/// The plan that covers this device right now, if any: what the server in
+/// use last reported, until its end.
+pub(crate) fn plan(inner: &Inner) -> Option<Plan> {
+    if !configured(inner) {
+        return None;
+    }
+    let saved = lock(&inner.server.state).plan.clone()?;
+    if saved.expires_at_ms <= hlc::wall_ms() || inner.server_url()? != saved.server {
+        return None;
+    }
+    Some(Plan {
+        expires_at_ms: saved.expires_at_ms,
+        relay_file_cap: saved.relay_file_cap,
+    })
+}
+
+/// Largest file that may travel over the official relay: the built-in cap,
+/// or the plan's when that is higher.
+pub(crate) fn relay_file_cap(inner: &Inner) -> Option<u64> {
+    let built_in = inner.cfg.tuning.shared_relay_file_cap?;
+    let plan = plan(inner).and_then(|p| p.relay_file_cap);
+    Some(plan.map_or(built_in, |cap| cap.max(built_in)))
+}
+
+/// Applies an activation code to this device's group.
+pub(crate) async fn redeem(inner: &Arc<Inner>, code: &str) -> Result<Plan> {
+    let code = code.trim().to_string();
+    if code.is_empty() {
+        return Err(Error::InvalidCode);
+    }
+    // HTTP must run on the node's own runtime.
+    let node = inner.clone();
+    inner
+        .rt
+        .spawn(async move {
+            let Some(client) = client(&node) else {
+                return Err(Error::Unsupported("no server is in use".into()));
+            };
+            if lock(&node.server.state).registered.is_none()
+                && !ensure_registered(&node, node.cfg.tuning.server_register_timeout).await
+            {
+                return Err(Error::Network("the server could not be reached".into()));
+            }
+            match client.redeem_code(&code).await {
+                Ok(response) => {
+                    note_plan(&node, Some(response.plan));
+                    plan(&node).ok_or_else(|| Error::InvalidState("the plan has ended".into()))
+                }
+                Err(e) if e.code() == Some(ApiCode::InvalidCode) => Err(Error::InvalidCode),
+                Err(e) => {
+                    note_rate_limit(&node, &e);
+                    if e.code() == Some(ApiCode::NotFound) {
+                        // The server lost this device: register again.
+                        lock(&node.server.state).registered = None;
+                        kick(&node);
+                    }
+                    Err(Error::Network(format!(
+                        "the code could not be redeemed: {e}"
+                    )))
+                }
+            }
+        })
+        .await
+        .map_err(|e| Error::Network(format!("the code could not be redeemed: {e}")))?
+}
+
+/// The app is in front again: ask about the plan unless the server answered
+/// a moment ago (another device of the group may have redeemed a code).
+pub(crate) fn refresh_plan(inner: &Inner) {
+    if !configured(inner) {
+        return;
+    }
+    let now = Instant::now();
+    {
+        let mut st = lock(&inner.server.state);
+        if st.plan_asked.is_some_and(|t| now < t + PLAN_RECHECK_MIN) {
+            return;
+        }
+        st.plan_refresh_at = Some(now);
+    }
+    kick(inner);
 }
 
 /// Members or the push token changed: register again soon.
@@ -1134,6 +1284,10 @@ pub(crate) async fn handle_push(inner: &Arc<Inner>, payload: &str) -> Result<()>
 
 /// Starts the background task of the server client.
 pub(crate) fn spawn(inner: &Arc<Inner>) {
+    if let Ok(Some(saved)) = inner.store.setting(PLAN_KEY) {
+        // A value that does not parse counts as none.
+        lock(&inner.server.state).plan = serde_json::from_str(&saved).ok();
+    }
     if inner.store.outbox_len().unwrap_or(0) > 0 {
         let mut st = lock(&inner.server.state);
         st.outbox_nonempty = true;
@@ -1197,15 +1351,20 @@ async fn step(inner: &Arc<Inner>) -> Instant {
     }
 
     // 1. Registration.
-    let (registered, dirty, retry_at) = {
+    let (registered, dirty, retry_at, refresh) = {
         let st = lock(&inner.server.state);
-        (st.registered.clone(), st.dirty, st.register_retry_at)
+        (
+            st.registered.clone(),
+            st.dirty,
+            st.register_retry_at,
+            st.plan_refresh_at.is_some_and(|t| now >= t),
+        )
     };
-    if registered.is_none() || dirty {
+    if registered.is_none() || dirty || refresh {
         let want = wanted(inner).ok();
-        if registered.is_some() && registered == want {
+        if registered.is_some() && registered == want && !refresh {
             lock(&inner.server.state).dirty = false;
-        } else if retry_at.is_none_or(|t| now >= t) {
+        } else if refresh || retry_at.is_none_or(|t| now >= t) {
             if let Err(failure) = register_now(inner, &client).await {
                 note_register_failure(inner, &failure, inner.net().is_some());
             }
@@ -1259,6 +1418,7 @@ async fn step(inner: &Arc<Inner>) -> Instant {
     let mut next = far;
     for t in [
         st.next_poll,
+        st.plan_refresh_at,
         st.register_retry_at
             .filter(|_| st.dirty || st.registered.is_none()),
         st.outbox_due.filter(|_| st.outbox_nonempty),

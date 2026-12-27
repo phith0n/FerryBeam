@@ -373,6 +373,38 @@ pub struct RegisterDeviceResponse {
     /// The server's effective quotas.
     #[serde(default)]
     pub limits: ServerLimits,
+    /// The plan this device is covered by; absent when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Plan>,
+}
+
+/// A paid plan ("Plus") that covers a group of devices.
+///
+/// The server decides who is covered; a device learns it from its
+/// registration and from redeeming a code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plan {
+    /// When the plan ends, Unix milliseconds.
+    pub expires_at_ms: u64,
+    /// Largest file that may travel over the official relay under this plan,
+    /// in bytes. Absent = the app's built-in cap applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_file_cap_bytes: Option<u64>,
+}
+
+/// Body of `POST /v1/plan/redeem`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RedeemRequest {
+    /// The activation code as the user typed it; case, spaces and dashes are
+    /// ignored by the server.
+    pub code: String,
+}
+
+/// Response of `POST /v1/plan/redeem` (status 200).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RedeemResponse {
+    /// The caller's plan after the code was applied.
+    pub plan: Plan,
 }
 
 /// Response of `POST /v1/mailbox/{recipient}` (status 201).

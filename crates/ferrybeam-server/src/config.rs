@@ -70,6 +70,8 @@ pub struct Config {
     pub rate_limit: RateLimitConfig,
     /// `iroh-relay` access-control callback.
     pub relay: RelayConfig,
+    /// What a plan ("Plus") gives the devices it covers.
+    pub plan: PlanConfig,
     /// Push delivery.
     pub push: PushConfig,
     /// Logging.
@@ -213,6 +215,10 @@ pub struct RateLimitConfig {
     pub wake_per_minute: u32,
     /// Burst size of the wake bucket.
     pub wake_burst: u32,
+    /// Sustained attempts to redeem an activation code per minute per device.
+    pub redeem_per_minute: u32,
+    /// Burst size of the redeem bucket.
+    pub redeem_burst: u32,
 }
 
 impl Default for RateLimitConfig {
@@ -226,6 +232,8 @@ impl Default for RateLimitConfig {
             device_burst: 150,
             wake_per_minute: 6,
             wake_burst: 6,
+            redeem_per_minute: 1,
+            redeem_burst: 5,
         }
     }
 }
@@ -251,6 +259,20 @@ impl fmt::Debug for RelayConfig {
             .field("auth_token", &shown)
             .finish()
     }
+}
+
+/// `[plan]` – what a plan gives the devices it covers; 0 = nothing special.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PlanConfig {
+    /// Bytes per second the relay reads from a covered device, sent to the
+    /// relay with the callback answer. 0 = the relay's own limit.
+    pub relay_rx_bytes_per_second: u32,
+    /// Burst size that goes with it. 0 = the relay's default for that rate.
+    pub relay_rx_burst_bytes: u32,
+    /// Largest file a covered device may send over the official relay, told
+    /// to the device. 0 = the app's built-in cap.
+    pub relay_file_cap_bytes: u64,
 }
 
 /// `[push]`
@@ -489,6 +511,11 @@ impl Config {
                 "wake",
                 self.rate_limit.wake_per_minute,
                 self.rate_limit.wake_burst,
+            ),
+            (
+                "redeem",
+                self.rate_limit.redeem_per_minute,
+                self.rate_limit.redeem_burst,
             ),
         ] {
             if per_minute > 0 && burst == 0 {

@@ -57,6 +57,44 @@ CREATE TABLE IF NOT EXISTS nonces (
     PRIMARY KEY (device, nonce)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS nonces_by_expiry ON nonces (expires_at_ms);
+
+-- Plans ("Plus"), see plan.rs. Added without a new schema version: a server
+-- that does not know these tables still opens the file.
+CREATE TABLE IF NOT EXISTS plans (
+    id            BLOB PRIMARY KEY,
+    expires_at_ms INTEGER NOT NULL,
+    source        TEXT NOT NULL,
+    note          TEXT,
+    created_at_ms INTEGER NOT NULL
+) WITHOUT ROWID;
+
+-- The devices a plan covers; a device is in one plan at most. Rows outlive
+-- the device's registration.
+CREATE TABLE IF NOT EXISTS plan_members (
+    device       BLOB PRIMARY KEY,
+    plan         BLOB NOT NULL,
+    joined_at_ms INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS plan_members_by_plan ON plan_members (plan);
+
+CREATE TABLE IF NOT EXISTS codes (
+    code          TEXT PRIMARY KEY,
+    days          INTEGER NOT NULL,
+    max_uses      INTEGER NOT NULL,
+    uses          INTEGER NOT NULL DEFAULT 0,
+    redeem_by_ms  INTEGER,
+    note          TEXT,
+    created_at_ms INTEGER NOT NULL
+) WITHOUT ROWID;
+
+-- A plan redeems a code once.
+CREATE TABLE IF NOT EXISTS code_uses (
+    code       TEXT NOT NULL,
+    plan       BLOB NOT NULL,
+    device     BLOB NOT NULL,
+    used_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (code, plan)
+) WITHOUT ROWID;
 "#;
 
 /// Storage errors.
@@ -249,7 +287,7 @@ impl Db {
         })
     }
 
-    async fn call<R, F>(&self, f: F) -> Result<R, DbError>
+    pub(crate) async fn call<R, F>(&self, f: F) -> Result<R, DbError>
     where
         R: Send + 'static,
         F: FnOnce(&mut Connection) -> rusqlite::Result<R> + Send + 'static,
@@ -344,6 +382,8 @@ impl Db {
                     insert.execute(params![id, sender.as_bytes().as_slice()])?;
                 }
             }
+            // Who belongs with whom may have changed.
+            crate::plan::settle(&tx, &record.id, now_ms)?;
             tx.commit()?;
             Ok(if exists {
                 UpsertOutcome::Updated
@@ -614,7 +654,7 @@ impl Db {
 }
 
 /// SQLite integers are signed 64 bit; clamp instead of wrapping.
-fn ms(value: u64) -> i64 {
+pub(crate) fn ms(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
 

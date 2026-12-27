@@ -96,6 +96,9 @@ pub enum Error {
     /// `offline_delivery`).
     #[error("not supported yet: {0}")]
     Unsupported(String),
+    /// The activation code is unknown, has expired or was used up.
+    #[error("the activation code is not valid")]
+    InvalidCode,
     /// The node is shutting down or already shut down.
     #[error("the node has been shut down")]
     Shutdown,
@@ -130,6 +133,7 @@ impl Error {
             Error::Protocol(_) => ErrorCode::Protocol,
             Error::Crypto(_) => ErrorCode::Crypto,
             Error::Unsupported(_) => ErrorCode::Unsupported,
+            Error::InvalidCode => ErrorCode::InvalidCode,
             Error::Shutdown => ErrorCode::Shutdown,
         }
     }
@@ -189,6 +193,8 @@ pub enum ErrorCode {
     Crypto,
     /// See [`Error::Unsupported`].
     Unsupported,
+    /// See [`Error::InvalidCode`].
+    InvalidCode,
     /// See [`Error::Shutdown`].
     Shutdown,
     /// This device was removed from its circle by another member (event only).
@@ -233,6 +239,7 @@ impl ErrorCode {
             ErrorCode::Protocol => "protocol",
             ErrorCode::Crypto => "crypto",
             ErrorCode::Unsupported => "unsupported",
+            ErrorCode::InvalidCode => "invalid_code",
             ErrorCode::Shutdown => "shutdown",
             ErrorCode::RemovedFromCircle => "removed_from_circle",
             ErrorCode::NoSource => "no_source",
@@ -271,6 +278,7 @@ impl ErrorCode {
             ErrorCode::Protocol,
             ErrorCode::Crypto,
             ErrorCode::Unsupported,
+            ErrorCode::InvalidCode,
             ErrorCode::Shutdown,
             ErrorCode::RemovedFromCircle,
             ErrorCode::NoSource,
