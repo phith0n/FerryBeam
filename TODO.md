@@ -213,9 +213,10 @@ server decides who is covered, the official relay reads from covered devices at 
 ([server-api.md](docs/reference/server-api.md), [deployment.md](docs/operations/deployment.md)). Not deployed yet.
 
 - [ ] Deploy: build the patched relay image on the host, set the plan's relay rate, burst and file cap and the
-  relay's connection lifetime in `.env`, back up the database from then on
+  relay's re-check interval in `.env`, back up the database from then on
 - [ ] After deploying, on real devices: redeem a code, send a large file through the relay before and after and
-  compare the speed; keep a relay transfer running across several connection renewals; pair a device made with a
+  compare the speed (on the redeeming device at once, on the others within the re-check interval); send a file
+  above 100 MiB through the relay; pair a device made with a
   released version and send through the relay both ways
 - [ ] The Plus page has not been seen running in the app or the web version (only in widget tests and against a
   fake); look at it in every language once
@@ -224,9 +225,11 @@ server decides who is covered, the official relay reads from covered devices at 
 - [ ] Payments: App Store and Google Play purchases, a web checkout for the other platforms, a subscription
   platform that keeps their state, recovery of a plan by e-mail after every device is lost
 - [ ] A way to disable an activation code; a device can redeem a multi-use code again after its plan was revoked
-- [ ] Seen once each in tests with the patched relay, not understood: a relay transfer that stalled for 8 s when
-  its sender dropped from the plan's rate to the normal one at a connection renewal, and a relay connection that
-  ended 16 s after one
+- [ ] A transfer that is running when its sender's plan ends stalls once for 7 to 9 s and then continues at the
+  normal rate (measured with the patched relay; not traced)
+- [ ] An iroh client that sends through the relay at its rate limit drops and redials its relay connection now
+  and then (its ping times out); seen about twice a minute at 1 MiB/s with the unpatched relay too, not at
+  128 KiB/s. Transfers continue, but while the server is down the relay refuses the redial
 
 ### Platform deadlines
 

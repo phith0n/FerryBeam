@@ -93,8 +93,9 @@ services:
       RELAY_RATE_BYTES_PER_SECOND: ${RELAY_RATE_BYTES_PER_SECOND:-131072}
       RELAY_RATE_BURST_BYTES: ${RELAY_RATE_BURST_BYTES:-262144}
       IROH_RELAY_HTTP_BEARER_TOKEN: ${RELAY_AUTH_TOKEN:?set RELAY_AUTH_TOKEN in .env}
-      # Seconds after which a client has to connect again; empty or 0 = never.
-      FB_RELAY_MAX_CONNECTION_SECS: ${RELAY_MAX_CONNECTION_SECS-900}
+      # How often, in seconds, the server is asked again about each connected
+      # client; empty or 0 = never.
+      FB_RELAY_RECHECK_SECS: ${RELAY_RECHECK_SECS-300}
       # Never raise iroh_relay to debug in production: its start-up debug
       # dump prints the callback token (IROH_RELAY_HTTP_BEARER_TOKEN).
       RUST_LOG: ${RELAY_LOG:-info}

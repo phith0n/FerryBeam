@@ -255,8 +255,8 @@ Response `200`:
 `created` is `true` when the device was not registered before. `limits` are the server's effective quotas.
 
 `plan` is absent when no running [plan](#plans) covers the device. `expires_at_ms` is when the plan ends.
-`relay_file_cap_bytes` is the largest file the device may send over the official relay; it is absent when the server
-sets none, and the app's built-in cap applies.
+`relay_file_cap_bytes` is the largest file the device sends or receives over the official relay; it is absent when the
+server sets none, and the app's built-in cap applies.
 
 Errors: `400` (field values), `403` when the server holds `limits.max_devices` registrations and this is a new
 device (existing devices can always update).
@@ -343,8 +343,9 @@ matter, `I` and `L` count as `1`, and `O` counts as `0`.
 
 ### `POST /internal/relay-auth`
 
-The admission callback of `iroh-relay` (its `access.http` mode). Not for clients. The relay calls it once for
-every connecting client, as a POST without body, with:
+The admission callback of `iroh-relay` (its `access.http` mode). Not for clients. The relay calls it for
+every connecting client, and again for each connected one at an interval set at deployment, as a POST without body,
+with:
 
 - `Authorization: Bearer <token>`: the shared secret, the server's `relay.auth_token`;
 - `X-Iroh-Endpoint-Id: <64 lowercase hex>`: the connecting endpoint, which is the device ID. The relay also sends
@@ -367,12 +368,15 @@ Server behaviour:
   answers `404` for it.
 
 The relay admits a client only on status 200 with the exact body `true`; anything else, including a failed
-request, is a refusal. It does not cache the answer. Consequences for clients:
+request, is a refusal. It does not cache the answer. When it asks again about a connected client, status 200 with
+another body ends the connection, and without a usable answer (a failed request or another status) the connection stays
+as it is. Consequences for clients:
 
 - A device must register (`PUT /v1/device`) before it connects to the official relay.
-- While the server is unreachable, the relay refuses all new connections.
-- An established relay connection is not dropped when its device is unregistered; the next reconnect is refused.
-- A connection keeps the speed it was admitted with. A plan that starts or ends counts from the next connection.
+- While the server is unreachable, the relay refuses all new connections; established ones stay.
+- An established relay connection ends when its device is no longer admitted: the relay disconnects it the next time it
+  asks.
+- A plan that starts or ends changes the speed of an established connection the next time the relay asks.
 
 ## Plans
 
@@ -390,7 +394,8 @@ in its `allow` list.
   or it registers with `left`. The `allow` lists alone never take coverage away. A reported device joins again when it
   and a covered device list each other, so one that a member still lists comes back until that member reports it too.
 - Unregistering a device, or its removal for inactivity, does not by itself end its coverage.
-- A code adds its days to the plan, counted from now if the plan has ended. A code can be used for a set number of
+- A code or a grant adds its days to the plan. A plan that has ended starts again from now with that device alone, and
+  the devices that belong with it join again. A code can be used for a set number of
   different plans, once for each, and may have a last date for redeeming it.
 
 A device learns about a change from its next registration or mailbox read. The operator creates codes and grants

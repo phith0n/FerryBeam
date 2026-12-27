@@ -222,20 +222,26 @@ pub(crate) fn settle(
     left: bool,
     now_ms: u64,
 ) -> rusqlite::Result<Option<u64>> {
-    if let Some((plan, _)) = plan_of(c, device)? {
-        let gone = if left {
-            std::slice::from_ref(device)
-        } else {
-            removed
-        };
-        for out in gone.iter().filter(|out| left || *out != device) {
-            c.execute(
-                "DELETE FROM plan_members WHERE device = ?1 AND plan = ?2",
-                params![key(out), plan.as_slice()],
-            )?;
+    if left {
+        c.execute(
+            "DELETE FROM plan_members WHERE device = ?1",
+            params![key(device)],
+        )?;
+    }
+    join(c, device, now_ms)?;
+    // After joining: the caller may have come into the plan just now, and a
+    // device it reports may have come along with it.
+    if !left {
+        if let Some((plan, _)) = plan_of(c, device)? {
+            for out in removed.iter().filter(|out| *out != device) {
+                c.execute(
+                    "DELETE FROM plan_members WHERE device = ?1 AND plan = ?2",
+                    params![key(out), plan.as_slice()],
+                )?;
+            }
         }
     }
-    join(c, device, now_ms)
+    Ok(active_plan_of(c, device, now_ms)?.map(|(_, expires)| expires))
 }
 
 /// Lets the plan of `device`, or of a device that belongs with it, cover
@@ -302,14 +308,23 @@ fn plan_for(
     Ok((*new_id, 0))
 }
 
-/// Adds `days` to a plan, counted from now when it has ended.
+/// Adds `days` to the plan of `device`, counted from now when it has ended.
+/// A plan that had ended starts again with `device` alone: who it covered
+/// before does not carry over (devices that belong with it join again).
 fn extend(
     c: &Connection,
     plan: &PlanId,
+    device: &DeviceId,
     expires_at_ms: u64,
     days: u32,
     now_ms: u64,
 ) -> rusqlite::Result<u64> {
+    if expires_at_ms <= now_ms {
+        c.execute(
+            "DELETE FROM plan_members WHERE plan = ?1 AND device <> ?2",
+            params![plan.as_slice(), key(device)],
+        )?;
+    }
     let until = expires_at_ms
         .max(now_ms)
         .saturating_add(u64::from(days) * DAY_MS);
@@ -382,7 +397,7 @@ fn redeem(
         return Ok(RedeemOutcome::InvalidCode);
     }
     let (plan, expires) = plan_for(c, device, "code", None, now_ms, new_id)?;
-    let until = extend(c, &plan, expires, days, now_ms)?;
+    let until = extend(c, &plan, device, expires, days, now_ms)?;
     c.execute(
         "INSERT INTO code_uses (code, plan, device, used_at_ms) VALUES (?1, ?2, ?3, ?4)",
         params![code, plan.as_slice(), key(device), ms(now_ms)],
@@ -438,7 +453,7 @@ impl Db {
             settle(&tx, &device, &[], false, now_ms)?;
             let (plan, expires) =
                 plan_for(&tx, &device, "grant", note.as_deref(), now_ms, &new_id)?;
-            let until = extend(&tx, &plan, expires, days, now_ms)?;
+            let until = extend(&tx, &plan, &device, expires, days, now_ms)?;
             join(&tx, &device, now_ms)?;
             tx.commit()?;
             Ok(until)

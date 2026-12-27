@@ -385,6 +385,125 @@ async fn too_many_removed_entries_are_refused_and_change_nothing() {
     assert_eq!(covered(&server, [&a, &b]).await, [true, false]);
 }
 
+// ---------------------------------------------------------------- restarting
+
+/// How a plan is given more days.
+#[derive(Clone, Copy, Debug)]
+enum More {
+    Code,
+    Grant,
+}
+
+async fn add_days(server: &TestServer, client: &Client, how: More) {
+    match how {
+        More::Code => {
+            cover(server, client).await;
+        }
+        More::Grant => {
+            let db = &server.server.state.db;
+            let now = server.now_ms();
+            db.grant_plan(client.device_id(), 30, None, now)
+                .await
+                .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn ended_plan_starts_again_without_a_removed_device_nobody_reported() {
+    for how in [More::Code, More::Grant] {
+        let server = TestServer::start().await;
+        let (a, lost) = pair(&server).await;
+        let until = cover(&server, &a).await;
+        // Old clients: a drops the other device without a report, and that
+        // one brings a stranger in.
+        let stranger = server.new_client();
+        register(&a, &[], None).await;
+        group(&[&lost, &stranger]).await;
+        assert_eq!(covered(&server, [&a, &lost, &stranger]).await, [true; 3]);
+
+        server.clock.set_ms(until);
+        add_days(&server, &a, how).await;
+        let only_a = [true, false, false];
+        assert_eq!(
+            covered(&server, [&a, &lost, &stranger]).await,
+            only_a,
+            "{how:?}"
+        );
+        assert_eq!(plan_on_register(&lost, &[&a, &stranger]).await, None);
+        assert_eq!(plan_on_register(&stranger, &[&lost]).await, None);
+        assert_eq!(covered(&server, [&a, &lost, &stranger]).await, only_a);
+    }
+}
+
+#[tokio::test]
+async fn ended_plan_starts_again_for_the_whole_group() {
+    for how in [More::Code, More::Grant] {
+        let server = TestServer::start().await;
+        let (a, b) = pair(&server).await;
+        let until = cover(&server, &a).await;
+        server.clock.set_ms(until);
+        add_days(&server, &b, how).await;
+        assert_eq!(covered(&server, [&a, &b]).await, [true, true], "{how:?}");
+        assert_eq!(plan_size(&server).await, 2);
+    }
+}
+
+#[tokio::test]
+async fn extending_a_running_plan_keeps_everyone_it_covers() {
+    for how in [More::Code, More::Grant] {
+        let server = TestServer::start().await;
+        let (a, b) = pair(&server).await;
+        let until = cover(&server, &a).await;
+        // Not in the list any more, but not reported either.
+        register(&a, &[], None).await;
+        server.clock.set_ms(until - 1);
+        add_days(&server, &a, how).await;
+        server.clock.set_ms(until);
+        assert_eq!(covered(&server, [&a, &b]).await, [true, true], "{how:?}");
+    }
+}
+
+#[tokio::test]
+async fn code_stays_used_when_its_plan_starts_again() {
+    let server = TestServer::start().await;
+    let (a, b) = pair(&server).await;
+    let first = code(&server, 30, 5, None).await;
+    let until = a.redeem_code(&first).await.unwrap().plan.expires_at_ms;
+    let db = &server.server.state.db;
+    let id = db.list_plans().await.unwrap()[0].id;
+    server.clock.set_ms(until);
+    let second = cover(&server, &a).await;
+    let plans = db.list_plans().await.unwrap();
+    assert_eq!((plans.len(), plans[0].id), (1, id), "the same plan");
+
+    // While the plan runs the old code answers but adds nothing.
+    let plan = a.redeem_code(&first).await.unwrap().plan;
+    assert_eq!(plan.expires_at_ms, second);
+    server.clock.set_ms(second);
+    for device in [&a, &b] {
+        assert_eq!(
+            error(device.redeem_code(&first).await),
+            ErrorCode::InvalidCode
+        );
+    }
+}
+
+#[tokio::test]
+async fn device_that_joins_with_a_report_applies_it_at_once() {
+    let server = TestServer::start().await;
+    let (b, removed) = pair(&server).await;
+    cover(&server, &b).await;
+    let new = server.new_client();
+    register(&b, &[new.device_id(), removed.device_id()], None).await;
+    // The removed device and the caller itself, in the request that joins.
+    assert!(report(&new, &[&b], &[&removed, &new]).await.is_some());
+    assert_eq!(
+        covered(&server, [&new, &b, &removed]).await,
+        [true, true, false]
+    );
+}
+
 // ---------------------------------------------------------------- the limit
 
 /// How many devices the only plan covers.

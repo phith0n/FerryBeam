@@ -1,7 +1,7 @@
 #!/bin/sh
 # Health check of the `relay` service. Healthy only if
 #   * the entry point verified the configuration (relay/entrypoint.sh),
-#   * the verified rate limit and connection lifetime are the ones currently
+#   * the verified rate limit and re-check interval are the ones currently
 #     asked for in .env,
 #   * the rendered file was not changed since it was verified,
 #   * PID 1 is the relay started with --config-path on that file, and
@@ -13,8 +13,8 @@ fail() { echo "unhealthy: $*"; exit 1; }
 [ -f "$RUN_DIR/verified" ] || fail "configuration was never verified"
 grep -qx "bytes_per_second=${RELAY_RATE_BYTES_PER_SECOND:-unset}" "$RUN_DIR/verified" ||
     fail "verified rate limit differs from RELAY_RATE_BYTES_PER_SECOND"
-grep -qx "max_connection_secs=${FB_RELAY_MAX_CONNECTION_SECS:-0}" "$RUN_DIR/verified" ||
-    fail "verified connection lifetime differs from RELAY_MAX_CONNECTION_SECS"
+grep -qx "recheck_secs=${FB_RELAY_RECHECK_SECS:-0}" "$RUN_DIR/verified" ||
+    fail "verified re-check interval differs from RELAY_RECHECK_SECS"
 grep -qx "access=http" "$RUN_DIR/verified" || fail "HTTP access control not verified"
 sha256sum -c "$RUN_DIR/config.sha256" >/dev/null 2>&1 || fail "$CONFIG changed after verification"
 if [ -r /proc/1/cmdline ]; then

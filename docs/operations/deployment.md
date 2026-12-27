@@ -166,7 +166,7 @@ Files in `deploy/`:
 | `RELAY_AUTH_TOKEN` | required | server, relay | Shared secret of the admission callback; `openssl rand -hex 32`. |
 | `RELAY_RATE_BYTES_PER_SECOND` | `131072` | relay | Sustained rate per relay connection, client to relay, 1–4294967295. |
 | `RELAY_RATE_BURST_BYTES` | `262144` | relay | Token bucket size of that limit, 1–4294967295. |
-| `RELAY_MAX_CONNECTION_SECS` | `900` | relay | Seconds after which the relay closes a client connection, so that the device connects again; empty or `0` = never. |
+| `RELAY_RECHECK_SECS` | `300` | relay | How often, in seconds, the relay asks the server again about each connected device; empty or `0` = never. |
 | `MAX_DEVICES` | `500` | server | `limits.max_devices`; `0` = unlimited. |
 | `PLAN_RELAY_RATE_BYTES_PER_SECOND` | `0` | server | `plan.relay_rx_bytes_per_second`. |
 | `PLAN_RELAY_BURST_BYTES` | `0` | server | `plan.relay_rx_burst_bytes`. |
@@ -392,7 +392,7 @@ built-in defaults (no access control, no rate limit); it silently ignores unknow
 4. records what it verified, and execs the relay with `--config-path` on the rendered file.
 
 Any failure stops the container with a line starting `relay-entrypoint: FATAL`. The health check
-(`relay/healthcheck.sh`) fails unless the verified rate limit and connection lifetime equal those in `.env`,
+(`relay/healthcheck.sh`) fails unless the verified rate limit and re-check interval equal those in `.env`,
 the rendered file is unchanged, PID 1 runs with `--config-path` on it, and the relay answers `/generate_204`.
 
 Other relay facts that matter when operating it:
@@ -408,10 +408,10 @@ The admission callback can give one client its own limit. An admitting answer ma
 replace the configured limit for that connection. Without the rate header, or with an unusable value (logged as a
 warning), the configured limit applies.
 
-The callback is asked only when a client connects. `RELAY_MAX_CONNECTION_SECS` therefore makes the relay close each
-client connection after that time: a new or ended plan, or a removed registration, reaches a connected device within
-it. The cost is that every relay connection is re-established that often, which iroh does by itself in a fraction of
-a second.
+The callback is asked when a client connects and then again every `RELAY_RECHECK_SECS`, so that a plan that starts,
+ends or is revoked reaches a connected device within that time: its speed changes without a new connection. A device
+the server no longer admits is disconnected. When the server does not answer, connected devices stay connected as they
+are, but the relay refuses new connections until it answers again.
 
 To upgrade `iroh-relay`:
 
@@ -419,7 +419,7 @@ To upgrade `iroh-relay`:
    build fails if the patch does not apply.
 2. Update the key list in `relay/entrypoint.sh` against the new version's configuration struct.
 3. Check that a client whose callback answer carries the rate header gets that rate, that one without it gets the
-   configured rate, and that connections end after `RELAY_MAX_CONNECTION_SECS`.
+   configured rate, and that a changed answer reaches a connected client within `RELAY_RECHECK_SECS`.
 
 ## Operations
 

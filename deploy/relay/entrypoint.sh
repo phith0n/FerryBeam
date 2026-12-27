@@ -47,9 +47,9 @@ for name in RELAY_RATE_BYTES_PER_SECOND RELAY_RATE_BURST_BYTES; do
     echo "$v" | grep -Eq '^[1-9][0-9]{0,9}$' && [ "$v" -le 4294967295 ] ||
         die "$name must be an integer between 1 and 4294967295 (u32), got '$v'"
 done
-MAX_CONNECTION=${FB_RELAY_MAX_CONNECTION_SECS:-0}
-echo "$MAX_CONNECTION" | grep -Eq '^(0|[1-9][0-9]{0,9})$' ||
-    die "RELAY_MAX_CONNECTION_SECS must be a number of seconds or empty, got '$MAX_CONNECTION'"
+RECHECK=${FB_RELAY_RECHECK_SECS:-0}
+echo "$RECHECK" | grep -Eq '^(0|[1-9][0-9]{0,9})$' ||
+    die "RELAY_RECHECK_SECS must be a number of seconds or empty, got '$RECHECK'"
 [ -f "$TEMPLATE" ] || die "template $TEMPLATE not found (is deploy/relay mounted at /relay?)"
 [ -x "$RELAY_BIN" ] || die "relay binary $RELAY_BIN not found"
 
@@ -156,12 +156,12 @@ rm -f "$PROBE" "$PROBE_OUT"
     echo "config=$CONFIG"
     echo "bytes_per_second=$RELAY_RATE_BYTES_PER_SECOND"
     echo "max_burst_bytes=$RELAY_RATE_BURST_BYTES"
-    echo "max_connection_secs=$MAX_CONNECTION"
+    echo "recheck_secs=$RECHECK"
     echo "access=http"
 } >"$RUN_DIR/verified"
 sha256sum "$CONFIG" >"$RUN_DIR/config.sha256"
-if [ "$MAX_CONNECTION" = 0 ]; then lifetime=unlimited; else lifetime="$MAX_CONNECTION s"; fi
-log "configuration verified: rate limit $RELAY_RATE_BYTES_PER_SECOND B/s (burst $RELAY_RATE_BURST_BYTES), connection lifetime $lifetime, access = HTTP callback, hostname $RELAY_HOSTNAME"
+if [ "$RECHECK" = 0 ]; then recheck="no re-check"; else recheck="re-check every $RECHECK s"; fi
+log "configuration verified: rate limit $RELAY_RATE_BYTES_PER_SECOND B/s (burst $RELAY_RATE_BURST_BYTES), access = HTTP callback ($recheck), hostname $RELAY_HOSTNAME"
 
 # ---- 5. start ---------------------------------------------------------------------------
 exec "$RELAY_BIN" --config-path "$CONFIG"

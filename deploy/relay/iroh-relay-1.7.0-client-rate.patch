@@ -3,11 +3,12 @@ Per-client limits for iroh-relay 1.7.0 (diff against the crates.io source, apply
 Both parts apply to clients admitted by the access.http callback.
 
 1. The callback may add two headers to its 200 `true` answer:
-     X-FB-Relay-Rx-Rate:  bytes per second read from this client connection
+     X-FB-Relay-Rx-Rate:  bytes per second read from this client connection (at least 10)
      X-FB-Relay-Rx-Burst: burst size for that rate (optional)
-   Without the rate header, or with a malformed value, the configured limits.client.rx applies.
-2. The environment variable FB_RELAY_MAX_CONNECTION_SECS sets after how many seconds the relay
-   closes a client connection. The client reconnects by itself and the callback is asked again.
+   Without the rate header, or with an unusable value, the configured limits.client.rx applies.
+2. The environment variable FB_RELAY_RECHECK_SECS sets how often, in seconds, the callback is asked
+   again about each connected client. A changed limit applies to the open connection; 200 with a
+   body other than `true` closes it; without a usable answer it stays as it is.
    Unset, empty or 0: never. A malformed value stops the relay at start.
 
 --- a/src/main.rs
@@ -20,16 +21,15 @@ Both parts apply to clients admitted by the access.http callback.
  };
  
  use clap::Parser;
-@@ -20,7 +21,7 @@
-     http::ProtocolVersion,
-     server::{
-         self as relay, Access, AccessControl, AcmeConfig, ClientRateLimit, ClientRequest,
--        DEFAULT_CERT_RELOAD_INTERVAL, QuicConfig, reloading_resolver,
-+        ConnectionLimits, DEFAULT_CERT_RELOAD_INTERVAL, QuicConfig, reloading_resolver,
-     },
+@@ -25,6 +26,7 @@
      tls::CaTlsConfig,
  };
-@@ -38,8 +39,13 @@
+ use n0_error::{AnyError, Result, StdResultExt, bail_any, ensure_any};
++use rand::RngExt;
+ use serde::{Deserialize, Serialize};
+ use tracing::{debug, warn};
+ use tracing_subscriber::{EnvFilter, prelude::*};
+@@ -38,8 +40,15 @@
  /// Deprecated name for `X-Iroh-Endpoint-Id`. Sent temporarily so existing auth services keep working.
  // Removal tracked in https://github.com/n0-computer/iroh/issues/4585
  const X_IROH_NODE_ID_DEPRECATED: &str = "X-Iroh-NodeId";
@@ -38,12 +38,14 @@ Both parts apply to clients admitted by the access.http callback.
 +const X_FB_RELAY_RX_BURST: &str = "X-FB-Relay-Rx-Burst";
  /// Environment variable to read a bearer token for HTTP auth requests from.
  const ENV_HTTP_BEARER_TOKEN: &str = "IROH_RELAY_HTTP_BEARER_TOKEN";
-+/// Environment variable for the maximum lifetime of a client connection, in seconds.
-+const ENV_MAX_CONNECTION_SECS: &str = "FB_RELAY_MAX_CONNECTION_SECS";
++/// Environment variable for how often the callback is asked again about a connected client.
++const ENV_RECHECK_SECS: &str = "FB_RELAY_RECHECK_SECS";
++/// How long such a repeated check may take.
++const RECHECK_TIMEOUT: Duration = Duration::from_secs(10);
  /// Environment variable to verify relay access (without an external auth service)
  const ENV_RELAY_ACCESS_TOKEN: &str = "IROH_RELAY_ACCESS_TOKEN";
  /// Environment variable to override the ACME directory URL.
-@@ -306,7 +312,11 @@
+@@ -306,7 +315,11 @@
                  if let Ok(token) = std::env::var(ENV_HTTP_BEARER_TOKEN) {
                      config.bearer_token = Some(token);
                  }
@@ -51,57 +53,95 @@ Both parts apply to clients admitted by the access.http callback.
 +                Ok(Arc::new(HttpAccess {
 +                    client,
 +                    config,
-+                    max_lifetime: max_connection_lifetime()?,
++                    recheck: recheck_interval()?,
 +                }))
              }
              AccessConfig::SharedToken(mut tokens) => {
                  // A single env var token replaces the entire list. A comma-separated list
-@@ -369,6 +379,19 @@
+@@ -369,6 +382,26 @@
  struct HttpAccess {
      client: reqwest::Client,
      config: HttpAccessConfig,
-+    max_lifetime: Option<Duration>,
++    recheck: Option<Duration>,
 +}
 +
-+/// Reads [`ENV_MAX_CONNECTION_SECS`]. Unset, empty or 0 means no maximum.
-+fn max_connection_lifetime() -> Result<Option<Duration>> {
-+    let value = std::env::var_os(ENV_MAX_CONNECTION_SECS).unwrap_or_default();
++/// Reads [`ENV_RECHECK_SECS`]. Unset, empty or 0 means never.
++fn recheck_interval() -> Result<Option<Duration>> {
++    let value = std::env::var_os(ENV_RECHECK_SECS).unwrap_or_default();
 +    if value.is_empty() {
 +        return Ok(None);
 +    }
 +    let secs: u64 = value.to_string_lossy().parse().with_std_context(|_| {
-+        format!("{ENV_MAX_CONNECTION_SECS} must be a number of seconds, got {value:?}")
++        format!("{ENV_RECHECK_SECS} must be a number of seconds, got {value:?}")
 +    })?;
 +    Ok((secs > 0).then(|| Duration::from_secs(secs)))
++}
++
++/// A usable answer of the callback.
++enum Answer {
++    /// Admitted, with this receive limit; `None` is the configured one.
++    Allow(Option<ClientRateLimit>),
++    Refuse,
  }
  
  impl AccessControl for HttpAccess {
-@@ -377,9 +400,12 @@
+@@ -377,23 +410,52 @@
          debug!(url=%self.config.url, "Check relay access via HTTP POST");
  
          match http_access_check_inner(&self.client, &self.config, request.endpoint_id()).await {
 -            Ok(()) => {
 -                debug!("HTTP access check OK: Allow access");
--                Access::Allow
-+            Ok(rate_limit) => {
++            Ok(Answer::Allow(rate_limit)) => {
 +                debug!(?rate_limit, "HTTP access check OK: Allow access");
-+                Access::AllowWith(ConnectionLimits {
-+                    rate_limit,
-+                    max_lifetime: self.max_lifetime,
-+                })
++                request.set_rate_limit(rate_limit);
+                 Access::Allow
              }
++            Ok(Answer::Refuse) => {
++                debug!("HTTP access check refused: Deny access");
++                Access::Deny { reason: None }
++            }
              Err(err) => {
                  debug!("HTTP access check failed: Deny access (reason: {err:#})");
-@@ -393,7 +419,7 @@
+                 Access::Deny { reason: None }
+             }
+         }
+     }
++
++    /// Asks the callback again from time to time. Without a usable answer nothing changes, so
++    /// that connected clients survive an outage of the callback.
++    #[tracing::instrument("http-access-recheck", skip_all, fields(endpoint_id=%request.endpoint_id().fmt_short()))]
++    async fn supervise(&self, request: &ClientRequest) {
++        let Some(interval) = self.recheck else {
++            return std::future::pending().await;
++        };
++        loop {
++            // Up to a tenth early, so that clients that connected together drift apart.
++            let wait = interval.mul_f64(rand::rng().random_range(0.9..=1.0));
++            tokio::time::sleep(wait).await;
++            let check = http_access_check_inner(&self.client, &self.config, request.endpoint_id());
++            match tokio::time::timeout(RECHECK_TIMEOUT, check).await {
++                Ok(Ok(Answer::Allow(rate_limit))) => {
++                    debug!(?rate_limit, "still admitted");
++                    request.set_rate_limit(rate_limit);
++                }
++                Ok(Ok(Answer::Refuse)) => return,
++                Ok(Err(err)) => warn!("no usable answer, keeping the connection: {err:#}"),
++                Err(_) => warn!("no answer in time, keeping the connection"),
++            }
++        }
++    }
+ }
+ 
+ async fn http_access_check_inner(
      client: &reqwest::Client,
      config: &HttpAccessConfig,
      endpoint_id: EndpointId,
 -) -> Result<()> {
-+) -> Result<Option<ClientRateLimit>> {
++) -> Result<Answer> {
      let mut request = client
          .post(config.url.clone())
          .header(X_IROH_ENDPOINT_ID, endpoint_id.to_string())
-@@ -407,15 +433,43 @@
+@@ -407,15 +469,46 @@
              warn!("Failed to retrieve response for HTTP access check: {err:#}");
              Err(err).std_context("Failed to fetch response")
          }
@@ -113,8 +153,8 @@ Both parts apply to clients admitted by the access.http callback.
 +        Ok(res) if res.status() == StatusCode::OK => {
 +            let headers = res.headers().clone();
 +            match res.text().await {
-+                Ok(text) if text == "true" => Ok(rate_limit_from_headers(&headers)),
-+                Ok(_) => bail_any!("Invalid response text (must be 'true')"),
++                Ok(text) if text == "true" => Ok(Answer::Allow(rate_limit_from_headers(&headers))),
++                Ok(_) => Ok(Answer::Refuse),
 +                Err(err) => Err(err).std_context("Failed to read response"),
 +            }
 +        }
@@ -130,18 +170,21 @@ Both parts apply to clients admitted by the access.http callback.
 +    let burst = headers.get(X_FB_RELAY_RX_BURST);
 +    let parse = |value: &http::HeaderValue| value.to_str().ok()?.parse::<NonZeroU32>().ok();
 +
-+    let limit = parse(rate).and_then(|rate| {
-+        let mut limit = ClientRateLimit::new(rate);
-+        if let Some(burst) = burst {
-+            limit.max_burst_bytes = Some(parse(burst)?);
-+        }
-+        Some(limit)
-+    });
++    // The limiter cannot apply less than 10 bytes per second.
++    let limit = parse(rate)
++        .filter(|rate| rate.get() >= 10)
++        .and_then(|rate| {
++            let mut limit = ClientRateLimit::new(rate);
++            if let Some(burst) = burst {
++                limit.max_burst_bytes = Some(parse(burst)?);
++            }
++            Some(limit)
++        });
 +    if limit.is_none() {
 +        warn!(
 +            ?rate,
 +            ?burst,
-+            "malformed rate limit headers, using the configured limit"
++            "unusable rate limit headers, using the configured limit"
 +        );
 +    }
 +    limit
@@ -150,107 +193,147 @@ Both parts apply to clients admitted by the access.http callback.
  impl Config {
      fn http_bind_addr(&self) -> SocketAddr {
          self.http_bind_addr
---- a/src/protos/handshake.rs
-+++ b/src/protos/handshake.rs
-@@ -579,6 +579,13 @@
-                 self.accept(io).await?;
-                 Ok(guard)
-             }
-+            Access::AllowWith(limits) => {
-+                let mut guard =
-+                    OnDisconnectGuard::for_access_control(access_control.clone(), request);
-+                guard.limits = limits;
-+                self.accept(io).await?;
-+                Ok(guard)
-+            }
-             Access::Deny { reason } => Err(self.deny(reason, io).await),
-         }
-     }
-@@ -601,7 +608,7 @@
-         io: &mut (impl BytesStreamSink + ExportKeyingMaterial),
-     ) -> Result<PublicKey, Error> {
-         match access {
--            Access::Allow => self.accept(io).await,
-+            Access::Allow | Access::AllowWith(_) => self.accept(io).await,
-             Access::Deny { reason } => Err(self.deny(reason, io).await),
-         }
-     }
 --- a/src/server.rs
 +++ b/src/server.rs
-@@ -400,6 +400,8 @@
- pub enum Access {
-     /// Access is allowed.
-     Allow,
-+    /// Access is allowed, with limits for this connection.
-+    AllowWith(ConnectionLimits),
-     /// Access is denied.
-     Deny {
-         /// Optional reason for denial to send back to the client.
-@@ -407,6 +409,15 @@
-     },
+@@ -46,6 +46,7 @@
+ use serde::Serialize;
+ use tokio::{
+     net::TcpListener,
++    sync::watch,
+     task::{JoinError, JoinSet},
+ };
+ use tokio_rustls_acme::{
+@@ -241,6 +242,8 @@
+     endpoint_id: EndpointId,
+     protocol_version: ProtocolVersion,
+     request: http::request::Parts,
++    /// This connection's own receive limit; `None` is [`Limits::client_rx`].
++    rate_limit: watch::Sender<Option<ClientRateLimit>>,
  }
  
-+/// Limits of one connection, set by [`AccessControl::on_connect`].
-+#[derive(Debug, Default, Copy, Clone, PartialEq, Eq)]
-+pub struct ConnectionLimits {
-+    /// Receive limit instead of [`Limits::client_rx`].
-+    pub rate_limit: Option<ClientRateLimit>,
-+    /// The relay closes the connection after this time.
-+    pub max_lifetime: Option<Duration>,
-+}
+ impl ClientRequest {
+@@ -258,9 +261,26 @@
+             endpoint_id,
+             protocol_version,
+             request,
++            rate_limit: watch::Sender::new(None),
+         }
+     }
+ 
++    /// Sets the receive limit of this connection, at once and at any time while it is open.
++    ///
++    /// `None` is the limit every client gets ([`Limits::client_rx`]).
++    pub fn set_rate_limit(&self, rate_limit: Option<ClientRateLimit>) {
++        self.rate_limit.send_if_modified(|current| {
++            let modified = *current != rate_limit;
++            *current = rate_limit;
++            modified
++        });
++    }
 +
- /// Reports a connection's disconnect to [`AccessControl`] when dropped.
- ///
- /// A guard is created the moment [`AccessControl::on_connect`] admits a
-@@ -427,6 +438,8 @@
++    /// Follows [`Self::set_rate_limit`], from the next change on.
++    pub(crate) fn watch_rate_limit(&self) -> watch::Receiver<Option<ClientRateLimit>> {
++        self.rate_limit.subscribe()
++    }
++
+     /// Returns the [`ConnectionId`] assigned to this connection.
+     pub fn connection_id(&self) -> ConnectionId {
+         self.connection_id
+@@ -352,6 +372,14 @@
+     fn on_disconnect(&self, endpoint_id: EndpointId, connection_id: ConnectionId) {
+         let _ = (endpoint_id, connection_id);
+     }
++
++    /// Watches over an admitted connection: the relay closes it when this completes.
++    ///
++    /// Runs next to the connection's traffic and is dropped when the connection ends.
++    fn supervise(&self, request: &ClientRequest) -> impl Future<Output = ()> + Send {
++        let _ = request;
++        std::future::pending()
++    }
+ }
+ 
+ /// A dyn-compatible version of [`AccessControl`] that returns boxed futures.
+@@ -368,6 +396,12 @@
+ 
+     /// See [`AccessControl::on_disconnect`].
+     fn on_disconnect(&self, endpoint_id: EndpointId, connection_id: ConnectionId);
++
++    /// See [`AccessControl::supervise`].
++    fn supervise<'a>(
++        &'a self,
++        request: &'a ClientRequest,
++    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+ }
+ 
+ impl<T: AccessControl> DynAccessControl for T {
+@@ -381,6 +415,13 @@
+     fn on_disconnect(&self, endpoint_id: EndpointId, connection_id: ConnectionId) {
+         <Self as AccessControl>::on_disconnect(self, endpoint_id, connection_id)
+     }
++
++    fn supervise<'a>(
++        &'a self,
++        request: &'a ClientRequest,
++    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
++        Box::pin(<Self as AccessControl>::supervise(self, request))
++    }
+ }
+ 
+ /// An [`AccessControl`] that admits every endpoint.
+@@ -427,6 +468,8 @@
      access: Option<Arc<dyn DynAccessControl>>,
      endpoint_id: EndpointId,
      connection_id: ConnectionId,
-+    /// Limits from [`Access::AllowWith`].
-+    pub(crate) limits: ConnectionLimits,
++    /// For [`AccessControl::supervise`].
++    request: Option<ClientRequest>,
  }
  
  impl OnDisconnectGuard {
-@@ -440,6 +453,7 @@
+@@ -440,6 +483,18 @@
              access: Some(access),
              endpoint_id: request.endpoint_id(),
              connection_id: request.connection_id(),
-+            limits: ConnectionLimits::default(),
++            request: Some(request.clone()),
++        }
++    }
++
++    /// Completes when the connection must be closed, see [`AccessControl::supervise`].
++    pub(crate) fn supervise(&self) -> impl Future<Output = ()> + Send + use<> {
++        let access = self.access.clone().zip(self.request.clone());
++        async move {
++            match access {
++                Some((access, request)) => access.supervise(&request).await,
++                None => std::future::pending().await,
++            }
          }
      }
  
-@@ -452,6 +466,7 @@
+@@ -452,6 +507,7 @@
              access: None,
              endpoint_id,
              connection_id: ConnectionId::next(),
-+            limits: ConnectionLimits::default(),
++            request: None,
          }
      }
  
 --- a/src/server/client.rs
 +++ b/src/server/client.rs
-@@ -378,6 +378,15 @@
+@@ -378,6 +378,8 @@
  
          let mut rate_limit_notified = false;
  
-+        // Pends forever without a maximum lifetime.
-+        let max_lifetime = self.guard.limits.max_lifetime;
-+        let mut lifetime = std::pin::pin!(async move {
-+            match max_lifetime {
-+                Some(max) => tokio::time::sleep(max).await,
-+                None => std::future::pending().await,
-+            }
-+        });
++        let mut supervise = std::pin::pin!(self.guard.supervise());
 +
          loop {
              tokio::select! {
                  biased;
-@@ -388,6 +397,11 @@
+@@ -388,6 +390,11 @@
                      self.flush().await.map_err(|_| e!(RunError::Flush))?;
                      break;
                  }
-+                _ = &mut lifetime => {
-+                    debug!("maximum connection lifetime reached, exiting");
++                _ = &mut supervise => {
++                    debug!("client is no longer admitted, exiting");
 +                    self.flush().await.map_err(|_| e!(RunError::Flush))?;
 +                    break;
 +                }
@@ -259,38 +342,78 @@ Both parts apply to clients admitted by the access.http callback.
                      // V1 clients are not notified.
 --- a/src/server/http_server.rs
 +++ b/src/server/http_server.rs
-@@ -1182,6 +1182,12 @@
+@@ -1174,6 +1174,9 @@
  
-         trace!("accept: verified authorization");
+         let request =
+             ClientRequest::new(authentication.client_key, protocol_version, request_parts);
++        io.io
++            .get_mut()
++            .set_own_rate_limit(request.watch_rate_limit());
  
-+        if let Some(rate_limit) = guard.limits.rate_limit
-+            && let Err(err) = io.io.get_mut().override_rate_limit(rate_limit)
-+        {
-+            warn!(%err, "ignoring unusable client rate limit, using the configured one");
-+        }
-+
-         let io = RelayedStream {
-             inner: io,
-             key_cache: self.key_cache.clone(),
+         // Authorize the request against the configured `AccessControl`.
+         let guard = authentication
 --- a/src/server/streams.rs
 +++ b/src/server/streams.rs
-@@ -532,6 +532,19 @@
+@@ -350,6 +350,8 @@
+     /// acquires a `ReadLock` for each change check. This matters because we need to check this
+     /// on each read poll.
+     rate_limit_watcher: Option<watch::Receiver<Option<ClientRateLimit>>>,
++    /// This client's own rate limit. While it is `Some`, it replaces the one above.
++    own_rate_limit: Option<watch::Receiver<Option<ClientRateLimit>>>,
+     metrics: Arc<Metrics>,
+ }
+ 
+@@ -495,6 +497,7 @@
+             bucket_refilled: None,
+             limited_tx: watch::Sender::new(0),
+             rate_limit_watcher: Some(rate_limit_watcher),
++            own_rate_limit: None,
+             metrics,
+         })
+     }
+@@ -516,6 +519,7 @@
+             bucket_refilled: None,
+             limited_tx: watch::Sender::new(0),
+             rate_limit_watcher: None,
++            own_rate_limit: None,
+             metrics,
+         })
+     }
+@@ -528,10 +532,19 @@
+             bucket_refilled: None,
+             limited_tx: watch::Sender::new(0),
+             rate_limit_watcher: None,
++            own_rate_limit: None,
+             metrics,
          }
      }
  
-+    /// Replaces the watched limit with a fixed one for this stream.
-+    ///
-+    /// On error the stream keeps the limit it had.
-+    pub(crate) fn override_rate_limit(
++    /// Lets `own_rate_limit` replace the live rate limit, from its next change on.
++    pub(crate) fn set_own_rate_limit(
 +        &mut self,
-+        rate_limit: ClientRateLimit,
-+    ) -> Result<(), InvalidBucketConfig> {
-+        self.bucket = Bucket::from_config(Some(rate_limit))?;
-+        self.bucket_refilled = None;
-+        self.rate_limit_watcher = None;
-+        Ok(())
++        own_rate_limit: watch::Receiver<Option<ClientRateLimit>>,
++    ) {
++        self.own_rate_limit = Some(own_rate_limit);
 +    }
 +
      /// Returns a watcher that counts how often reads from this stream have been rate-limited.
      pub(crate) fn limited_watcher(&self) -> watch::Receiver<u64> {
          self.limited_tx.subscribe()
+@@ -573,11 +586,14 @@
+         // Pick up a live rate change before consulting the bucket. `has_changed`
+         // is a cheap atomic version compare, so we only take the watch lock via
+         // `borrow_and_update` when the value actually changed.
++        let changed = |watcher: &watch::Receiver<_>| watcher.has_changed().unwrap_or(false);
+         if let Some(rate_limit_watcher) = this.rate_limit_watcher.as_mut()
+-            && rate_limit_watcher.has_changed().unwrap_or(false)
++            && (changed(rate_limit_watcher) || this.own_rate_limit.as_ref().is_some_and(changed))
+         {
+-            let cfg = rate_limit_watcher.borrow_and_update();
+-            match Bucket::from_config(*cfg) {
++            let own = this.own_rate_limit.as_mut();
++            let own = own.and_then(|watcher| *watcher.borrow_and_update());
++            let cfg = own.or(*rate_limit_watcher.borrow_and_update());
++            match Bucket::from_config(cfg) {
+                 Ok(bucket) => {
+                     this.bucket = bucket;
+                     // The limit changed, so drop any pending refill wait: the new

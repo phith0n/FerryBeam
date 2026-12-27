@@ -269,14 +269,17 @@ only by the user; the client first checks that the listening process holds that 
 
 - A device that has been removed is still registered with the server until it notices, so it can still connect to the
   official relay; it cannot reach any content, because members refuse its sessions.
-- The relay's speed limit applies per connection, not per device or user, and is set when the device connects: a device
-  whose plan has ended keeps the plan's speed until it reconnects.
+- The relay's speed limit applies per connection, not per device or user. The relay asks the server about each connected
+  device at an interval: until it asks again, a device whose plan has ended keeps the plan's speed, and one the server
+  no longer admits stays connected. While the server does not answer, this lasts as long as the connection.
 - Any registered device can try activation codes. A rate limit per device and the length of the codes (75 random bits)
   make guessing one hopeless.
 - Any member of a circle can report the others as removed and keep the plan for itself; members are trusted, and each
   can remove the others anyway.
 - When no device of a circle runs a version that reports removals, a removed device stays covered until the plan ends
-  and brings devices it pairs with into the plan, up to the plan's device limit.
+  and brings devices it pairs with into the plan, up to the plan's device limit. Extending the plan while it still runs
+  keeps every device it covers, including such a one; a plan that has ended starts again with the redeeming device
+  alone.
 - The server learns the shape of each circle from the registered `allow` lists, and which devices were removed from it.
 - The update signing key is a secret of the release workflow, next to the keys that sign the packages themselves:
   someone who takes over the repository's release workflow can publish an update that the apps accept. The Windows
