@@ -208,10 +208,11 @@ fn peers(c: &Connection, device: &DeviceId) -> rusqlite::Result<Vec<DeviceId>> {
     rows.collect()
 }
 
-/// Updates the plans after `device` registered, redeemed or was granted:
-/// the devices it reports as removed leave its plan (only itself when it
-/// says it `left`), then it and the devices that belong with it join.
-/// Returns when the plan that covers `device` now ends.
+/// Updates the plans after `device` registered, redeemed or was granted. A
+/// device that says it `left` goes out of its plan first. Then it and the
+/// devices that belong with it join, and the devices it reports as
+/// `removed` go out of the plan it is in. Returns when the plan that covers
+/// `device` now ends.
 ///
 /// Nobody leaves a plan because of what the `allow` lists look like: the
 /// server cannot tell who removed whom from them.
@@ -233,11 +234,16 @@ pub(crate) fn settle(
     // device it reports may have come along with it.
     if !left {
         if let Some((plan, _)) = plan_of(c, device)? {
+            let mut freed = 0;
             for out in removed.iter().filter(|out| *out != device) {
-                c.execute(
+                freed += c.execute(
                     "DELETE FROM plan_members WHERE device = ?1 AND plan = ?2",
                     params![key(out), plan.as_slice()],
                 )?;
+            }
+            if freed > 0 {
+                // A full plan has room again for a device that waited.
+                join(c, device, now_ms)?;
             }
         }
     }

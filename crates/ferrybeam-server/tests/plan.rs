@@ -539,6 +539,29 @@ async fn plan_covers_65_devices_and_a_freed_place_goes_to_the_next() {
 }
 
 #[tokio::test]
+async fn full_plan_swaps_a_removed_device_for_a_new_one_in_one_request() {
+    let server = TestServer::start().await;
+    let hub = server.new_client();
+    let others: Vec<Client> = (0..64).map(|_| server.new_client()).collect();
+    for device in &others {
+        register(device, &[hub.device_id()], None).await;
+    }
+    let all: Vec<&Client> = others.iter().collect();
+    plan_on_register(&hub, &all).await;
+    cover(&server, &hub).await;
+    assert_eq!(plan_size(&server).await, 65);
+
+    // The new device lists the hub; the hub lists it and reports an old one.
+    let new = server.new_client();
+    assert_eq!(plan_on_register(&new, &[&hub]).await, None);
+    let mut now: Vec<&Client> = all[..63].to_vec();
+    now.push(&new);
+    assert!(report(&hub, &now, &[all[63]]).await.is_some());
+    assert_eq!(plan_size(&server).await, 65);
+    assert_eq!(covered(&server, [&new, all[63]]).await, [true, false]);
+}
+
+#[tokio::test]
 async fn chain_of_devices_cannot_grow_a_plan_beyond_the_limit() {
     let server = TestServer::start().await;
     let chain: Vec<Client> = (0..70).map(|_| server.new_client()).collect();

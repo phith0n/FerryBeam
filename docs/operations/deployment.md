@@ -500,7 +500,9 @@ docker compose up -d
 
 Back the database up regularly: plans and unused activation codes exist nowhere else and are lost with it. The rest
 is recoverable: devices get `404` on their next mailbox read and register again; until a device has re-registered the
-relay refuses it, and undelivered envelopes (at most 7 days old) are lost. Also keep copies of `.env` and `secrets/`.
+relay refuses it, and undelivered envelopes (at most 7 days old) are lost. Devices that are connected to the relay
+and unknown to the restored database are disconnected at the relay's next re-check and come back once they have
+registered. Also keep copies of `.env` and `secrets/`.
 
 ### The web version
 
