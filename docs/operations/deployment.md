@@ -10,7 +10,7 @@ documented in [server-api.md](../reference/server-api.md).
 
 FerryBeam works without any server on a local network. Across networks it relies on two services:
 
-- **relay** (`iroh-relay`, the official n0 image): forwards end-to-end encrypted QUIC traffic between devices that
+- **relay** (`iroh-relay` with a small patch): forwards end-to-end encrypted QUIC traffic between devices that
   cannot reach each other directly, at a limited speed per connection, and helps devices learn their public address
   for hole punching (QUIC address discovery). Only devices registered with the server are admitted.
 - **server** (`ferrybeam-server`): device registrations, the text mailbox for offline devices (encrypted envelopes of
@@ -57,7 +57,7 @@ flowchart LR
 |---|---|---|
 | `edge` | `nginx:1.30.6-alpine` | Owns TCP 443. Reads only the TLS ClientHello's SNI and passes the still-encrypted stream on. Adds a PROXY protocol header so the next hop learns the client address. Unknown SNI (or none) goes to `127.0.0.1:7445`, where nothing listens by default, so the connection is closed. Logs one line per TCP connection with the real client address. |
 | `api-tls` | `caddy:2.11.9-alpine` | Terminates TLS for the API host name, gets its certificate from Let's Encrypt with TLS-ALPN-01 (HTTP-01 is disabled because port 80 belongs to the relay), and proxies to `server:8080`. Accepts PROXY headers only from the edge's address and sets `X-Forwarded-For` to the real client address, replacing anything the client sent. Paths are passed through unchanged, as request signing requires. |
-| `relay` | `n0computer/iroh-relay:v1.7.0` (pinned) | Terminates its own TLS on 443 (certificate via Let's Encrypt TLS-ALPN-01, through the edge). Serves the captive-portal probe `http://<relay host>/generate_204` on TCP 80 and QUIC address discovery on UDP 7842. Asks the server about every connecting client. Metrics on 9090, not published. |
+| `relay` | `ferrybeam-relay:local`, built from `deploy/relay/Dockerfile` (iroh-relay 1.7.0, pinned) | Terminates its own TLS on 443 (certificate via Let's Encrypt TLS-ALPN-01, through the edge). Serves the captive-portal probe `http://<relay host>/generate_204` on TCP 80 and QUIC address discovery on UDP 7842. Asks the server about every connecting client. Metrics on 9090, not published. |
 | `server` | `ferrybeam-server:local`, built from `deploy/Dockerfile` | Public listener 8080 (reached only through Caddy), internal listener 8081 for the relay callback (never published). SQLite database in the `server-data` volume. |
 
 The relay does not understand the PROXY protocol, so relay traffic makes one extra hop inside the edge that strips
@@ -88,6 +88,7 @@ Files in `deploy/`:
 | `caddy/Caddyfile` | TLS and reverse proxy for the API host name |
 | `web-cloudflare/` | Not part of the stack: the release workflow's files for hosting the web version on Cloudflare |
 | `relay/iroh-relay.toml.template` | Relay configuration; `${NAME}` placeholders are filled from `.env` |
+| `relay/Dockerfile`, `relay/iroh-relay-1.7.0-client-rate.patch` | Relay image: the crates.io release of `iroh-relay` plus the patch for per-client limits |
 | `relay/entrypoint.sh`, `relay/healthcheck.sh` | Render, validate and start the relay; its health check |
 | `dev/` | Plain-HTTP stack for a developer machine |
 | `secrets/` | Created by the operator, git-ignored: push credentials, mounted read-only at `/secrets` |
@@ -165,7 +166,11 @@ Files in `deploy/`:
 | `RELAY_AUTH_TOKEN` | required | server, relay | Shared secret of the admission callback; `openssl rand -hex 32`. |
 | `RELAY_RATE_BYTES_PER_SECOND` | `131072` | relay | Sustained rate per relay connection, client to relay, 1–4294967295. |
 | `RELAY_RATE_BURST_BYTES` | `262144` | relay | Token bucket size of that limit, 1–4294967295. |
+| `RELAY_MAX_CONNECTION_SECS` | `900` | relay | Seconds after which the relay closes a client connection, so that the device connects again; empty or `0` = never. |
 | `MAX_DEVICES` | `500` | server | `limits.max_devices`; `0` = unlimited. |
+| `PLAN_RELAY_RATE_BYTES_PER_SECOND` | `0` | server | `plan.relay_rx_bytes_per_second`. |
+| `PLAN_RELAY_BURST_BYTES` | `0` | server | `plan.relay_rx_burst_bytes`. |
+| `PLAN_RELAY_FILE_CAP_BYTES` | `0` | server | `plan.relay_file_cap_bytes`. |
 | `CORS_ALLOWED_ORIGINS` | `["https://web.ferrybeam.com"]` | server | `server.cors_allowed_origins`, a TOML array of web origins that may call the API from a browser; `[]` = none. Must contain `https://web.ferrybeam.com`, the official web version, on the official server. |
 | `FCM_SERVICE_ACCOUNT_FILE` | empty | server | Path inside the container, e.g. `/secrets/fcm.json`. Empty = no FCM. |
 | `APNS_KEY_FILE` | empty | server | Path inside the container, e.g. `/secrets/AuthKey_ABCDE12345.p8`. Empty = no APNs. |
@@ -286,12 +291,21 @@ For an allowed origin the server answers CORS preflights on `/v1/*` and adds the
 | `ip_per_minute`, `ip_burst` | `600`, `300` | Per client IP (IPv6 per /64), applied to `/v1/*` before signature checks. Several devices of one household share an address, hence the higher budget. |
 | `device_per_minute`, `device_burst` | `300`, `150` | Per authenticated device. |
 | `wake_per_minute`, `wake_burst` | `6`, `6` | Wake requests per sending device. |
+| `redeem_per_minute`, `redeem_burst` | `1`, `5` | Attempts to redeem an activation code, per device. |
 
 **`[relay]`**
 
 | Key | Default | Meaning |
 |---|---|---|
 | `auth_token` | empty | Bearer token the relay presents on `/internal/relay-auth`. Empty = every callback gets `401` and the relay admits nobody (a warning is logged at start). |
+
+**`[plan]`** (what a plan gives the devices it covers; `0` = nothing special)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `relay_rx_bytes_per_second` | `0` | Rate at which the relay reads from a covered device, instead of the relay's own limit; `0` or at least 10. |
+| `relay_rx_burst_bytes` | `0` | Bucket size of that rate; `0` = a tenth of the rate. |
+| `relay_file_cap_bytes` | `0` | Largest file a covered device may send over the official relay, told to the device; `0` = the app's built-in cap. |
 
 **`[push]`**
 
@@ -333,9 +347,10 @@ For an allowed origin the server answers CORS preflights on `/v1/*` and adds the
 
 ### Storage and logs
 
-The database is one SQLite file in WAL mode (with `-wal` and `-shm` companion files) holding four tables:
-`devices`, `allow`, `mailbox`, `nonces`. The schema version is kept in `PRAGMA user_version`; a server refuses to
-open a database written by a newer version.
+The database is one SQLite file in WAL mode (with `-wal` and `-shm` companion files). Its tables are
+`devices`, `allow`, `mailbox` and `nonces`, and for plans and activation codes `plans`, `plan_members`, `codes` and
+`code_uses`. The schema version is kept in `PRAGMA user_version`; a server refuses to open a database written by a
+newer version.
 
 The access log has one line per request: method, path, status, duration, client address, and the first 10 hex
 characters of the device ID. Headers and bodies are never logged, so signatures, push tokens and envelopes cannot
@@ -377,8 +392,8 @@ built-in defaults (no access control, no rate limit); it silently ignores unknow
 4. records what it verified, and execs the relay with `--config-path` on the rendered file.
 
 Any failure stops the container with a line starting `relay-entrypoint: FATAL`. The health check
-(`relay/healthcheck.sh`) fails unless the verified rate limit equals the one in `.env`, the rendered file is
-unchanged, PID 1 runs with `--config-path` on it, and the relay answers `/generate_204`.
+(`relay/healthcheck.sh`) fails unless the verified rate limit and connection lifetime equal those in `.env`,
+the rendered file is unchanged, PID 1 runs with `--config-path` on it, and the relay answers `/generate_204`.
 
 Other relay facts that matter when operating it:
 
@@ -388,8 +403,23 @@ Other relay facts that matter when operating it:
   followed by a longer wait.
 - `--dev` serves plain HTTP on port 3340 and ignores TLS settings; it is for local development only.
 
-When upgrading `iroh-relay`, update the key list in `relay/entrypoint.sh` against the new version's configuration
-struct, and keep the image tag pinned.
+The admission callback can give one client its own limit. An admitting answer may carry the headers
+`X-FB-Relay-Rx-Rate` (bytes per second, at least 10) and `X-FB-Relay-Rx-Burst` (bucket size, optional); they
+replace the configured limit for that connection. Without the rate header, or with an unusable value (logged as a
+warning), the configured limit applies.
+
+The callback is asked only when a client connects. `RELAY_MAX_CONNECTION_SECS` therefore makes the relay close each
+client connection after that time: a new or ended plan, or a removed registration, reaches a connected device within
+it. The cost is that every relay connection is re-established that often, which iroh does by itself in a fraction of
+a second.
+
+To upgrade `iroh-relay`:
+
+1. Set the new version and the crate's SHA-256 in `relay/Dockerfile`, and re-apply the patch to the new source. The
+   build fails if the patch does not apply.
+2. Update the key list in `relay/entrypoint.sh` against the new version's configuration struct.
+3. Check that a client whose callback answer carries the rate header gets that rate, that one without it gets the
+   configured rate, and that connections end after `RELAY_MAX_CONNECTION_SECS`.
 
 ## Operations
 
@@ -401,6 +431,19 @@ docker compose run --rm --no-deps server --check   # effective server configurat
 
 Container logs use the json-file driver, 5 files of 10 MB per container.
 
+### Plans and activation codes
+
+These commands work on the database directly, also while the server runs. `--help` shows the options of each.
+
+```sh
+fb="docker compose exec server /usr/local/bin/ferrybeam-server"
+$fb code new --days 365 --count 10 --note "launch"    # prints the codes, one per line
+$fb code list                                         # every code and how often it was used
+$fb plan list                                         # every plan and the devices it covers
+$fb plan grant <device ID> --days 30                  # adds days for the device's group
+$fb plan revoke <device ID>                           # ends the plan for every device it covers
+```
+
 ### Upgrades
 
 Copy the new files to the host as in step 3 of the deployment (`.env`, `secrets/` and the file named by
@@ -408,9 +451,13 @@ Copy the new files to the host as in step 3 of the deployment (`.env`, `secrets/
 
 | What changed | How to apply |
 |---|---|
+| `relay/Dockerfile` or the relay patch | `docker compose build relay && docker compose up -d` |
 | Server code (`crates/`, `Cargo.lock`) or `Dockerfile` | `docker tag ferrybeam-server:local ferrybeam-server:prev && docker compose build server && docker compose up -d`. To roll back, set `FERRYBEAM_IMAGE_TAG=prev` in `.env` and `docker compose up -d`. |
 | `.env` or `docker-compose.yml` | `docker compose up -d` |
 | Mounted config files (`edge/`, `caddy/`, `relay/`, `EDGE_CUSTOM_CONF`) | `docker compose restart <service>` |
+
+A server binary refuses to start with configuration keys it does not know. Before rolling back to one without plans,
+remove the `FERRYBEAM__PLAN__*` lines from `docker-compose.yml` and any `redeem_*` keys; the database stays usable.
 
 After changing `RELAY_AUTH_TOKEN`, run `docker compose up -d` so that both server and relay are recreated with the
 new value.
@@ -451,9 +498,9 @@ docker run --rm -v ferrybeam_server-data:/data -v "$PWD/backup:/backup" alpine:3
 docker compose up -d
 ```
 
-The database holds only registrations, undelivered envelopes (at most 7 days old) and recent nonces. Losing it is
-recoverable: devices get `404` on their next mailbox read and register again; until a device has re-registered the
-relay refuses it, and undelivered envelopes are lost. Also keep copies of `.env` and `secrets/`.
+Back the database up regularly: plans and unused activation codes exist nowhere else and are lost with it. The rest
+is recoverable: devices get `404` on their next mailbox read and register again; until a device has re-registered the
+relay refuses it, and undelivered envelopes (at most 7 days old) are lost. Also keep copies of `.env` and `secrets/`.
 
 ### The web version
 
@@ -544,8 +591,9 @@ cargo run -p ferrybeam-api --features client --example walkthrough -- http://127
 IROH_RELAY_HTTP_BEARER_TOKEN=dev-relay-token iroh-relay --dev --config-path deploy/dev/iroh-relay.toml
 ```
 
-The relay binary comes from `cargo install iroh-relay --version 1.7.0 --features server --locked`. On Windows,
-`[::]` listens on IPv6 only, so connect to `[::1]` or set `http_bind_addr` to `127.0.0.1:3340`.
+The relay binary comes from `cargo install iroh-relay --version 1.7.0 --features server --locked`; without the patch
+it gives every client the configured limit. On Windows, `[::]` listens on IPv6 only, so connect to `[::1]` or set
+`http_bind_addr` to `127.0.0.1:3340`.
 
 ## Security notes and abuse surface
 

@@ -524,6 +524,10 @@ impl Config {
                 )));
             }
         }
+        // The relay cannot apply a smaller rate and would fall back to its own.
+        if (1..10).contains(&self.plan.relay_rx_bytes_per_second) {
+            return invalid("plan.relay_rx_bytes_per_second must be 0 or at least 10");
+        }
         if !self.server.trusted_proxy_header.is_empty() {
             if axum::http::HeaderName::from_bytes(self.server.trusted_proxy_header.as_bytes())
                 .is_err()

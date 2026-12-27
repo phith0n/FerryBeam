@@ -125,5 +125,12 @@ describe('Forward', () => {
     expect(vi.mocked(toast).mock.calls[0][0]).toContain('a.pdf');
     expect(choose).not.toHaveBeenCalled();
     expect(forwardFiles).not.toHaveBeenCalled();
+
+    // With Plus the same file may go.
+    await store.redeemCode('ABCD-EFGH');
+    vi.mocked(choose).mockResolvedValueOnce(null);
+    action(store, item)!.run();
+    await vi.waitFor(() => expect(choose).toHaveBeenCalledTimes(1));
+    expect(toast).toHaveBeenCalledTimes(1);
   });
 });

@@ -14,6 +14,7 @@ import {
   type EventStream,
   type ItemId,
   type PairingRequestInfo,
+  type Plan,
   type Scope,
   type SendTo,
   type Settings,
@@ -239,5 +240,11 @@ export class WorkerBackend implements Backend {
   }
   setSettings(settings: Settings): Promise<void> {
     return this.call('set_settings', settings);
+  }
+  plan(): Promise<Plan | null> {
+    return this.call('plan');
+  }
+  redeemCode(code: string): Promise<Plan> {
+    return this.call('redeem_code', code);
   }
 }

@@ -132,6 +132,7 @@ pub fn describe(code: ErrorCode) -> &'static str {
         ErrorCode::Protocol => "the peer sent invalid data",
         ErrorCode::Crypto => "decryption or signature verification failed",
         ErrorCode::Unsupported => "not supported yet",
+        ErrorCode::InvalidCode => "this activation code does not exist, has expired or was already used",
         ErrorCode::Shutdown => "the node has shut down",
         ErrorCode::RemovedFromCircle => "this device was removed from the circle",
         ErrorCode::PairingInterrupted => {

@@ -176,9 +176,9 @@ on; `false` makes it wait for a direct path (`WaitingDirect`).
 - **`Offline` relay policy:** no relay is used, so no file bytes go over a relay. Bluetooth follows the setting
   above.
 - **Shared relay cap:** on a shared relay (FerryBeam's own or iroh's public relays) files larger than
-  `Tuning::shared_relay_file_cap` (100 MiB by default; the app may set it) never travel over the relay. A relay
-  the user runs has no cap. This keeps the free official relay a fallback for small transfers rather than a
-  file-hosting route.
+  `Tuning::shared_relay_file_cap` (100 MiB by default; the app may set it) never travel over the relay. On
+  the official relay a plan can set a higher cap. A relay the user runs has no cap. This keeps the free official
+  relay a fallback for small transfers rather than a file-hosting route.
 - **Bluetooth** has no size cap in the core.
 
 In these cases the item is `WaitingDirect` and the user is not asked.
@@ -331,11 +331,13 @@ A web device handles files like a phone, inside the browser's storage for its si
 system):
 
 - **Sending.** The page hands the browser's `File` objects to its worker, which copies each into its storage outside
-  the data directory and hands the copies over with `send_files_moving`. Files over 100 MiB are refused by the page
-  before that: they could not travel through the shared relay, the browser's only path.
+  the data directory and hands the copies over with `send_files_moving`. Files over the shared relay cap
+  (100 MiB, or a plan's higher one) are refused by the page before that: they could not travel through the
+  shared relay, the browser's only path.
 - **Receiving.** Every transfer is on the relay ([connectivity.md](connectivity.md#a-device-in-a-browser)), so the
   slow-link rules always apply: files up to the `slow_files` limit (10 MiB) come by themselves within the automatic
-  download limit, larger ones wait until the user agrees, and files over 100 MiB cannot be downloaded at all.
+  download limit, larger ones wait until the user agrees, and files over the shared relay cap cannot be
+  downloaded at all.
 - **Saving.** There is no folder to export into. The page gets a kept file as a `File` (`ferrybeam_core::web::export_file`),
   shows pictures from it, saves files as browser downloads under the sanitized name, and then calls `mark_exported`.
   Received files carry no operating-system mark; the browser treats a saved file like any download.
@@ -352,7 +354,7 @@ system):
 | Concurrent downloads | 4 | `Tuning::max_concurrent_downloads` |
 | Concurrent uploads per incoming connection | 16 | `xfer.rs` |
 | Ask threshold on slow links (default) | 10 MiB | `Tuning::default_slow_file_limit` |
-| Largest file over a shared relay | 100 MiB | `Tuning::shared_relay_file_cap` |
+| Largest file over a shared relay | 100 MiB; on the official relay a plan can set more | `Tuning::shared_relay_file_cap`, the server's `[plan]` configuration |
 | Wait on a slow link before asking | 15 s | `Tuning::relay_grace` |
 | Free-space reserve | min(1 GiB, capacity / 10) | `Tuning::min_free_space` |
 | Stale partial files removed after | 7 days | `Tuning::stale_part_after` |

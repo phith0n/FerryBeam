@@ -4,10 +4,8 @@
 //! A plan covers a group of devices, not an account. Two devices belong
 //! together when each has the other in its `allow` list. A plan starts on
 //! the device that redeems a code (or is granted one) and spreads to the
-//! devices that belong with a covered one. When a covered group falls
-//! apart, the plan stays with the larger part.
-
-use std::collections::{HashSet, VecDeque};
+//! devices that belong with a covered one. A device leaves a plan when a
+//! covered device reports that it was removed, or when it says it left.
 
 use ferrybeam_api::types::DeviceId;
 use ring::rand::{SecureRandom, SystemRandom};
@@ -22,6 +20,8 @@ const MAX_CODE_CHARS: usize = 64;
 const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// Length of a generated code (75 bits).
 const CODE_CHARS: usize = 15;
+/// Most devices one plan covers: a full `allow` list and the device itself.
+const PLAN_MAX_DEVICES: i64 = 65;
 
 /// Identifies a plan. Random; never reused.
 pub type PlanId = [u8; 16];
@@ -33,7 +33,9 @@ pub fn normalize_code(raw: &str) -> Option<String> {
     let mut out = String::new();
     for c in raw.chars() {
         match c.to_ascii_uppercase() {
-            '-' | ' ' | '\t' | '\r' | '\n' => {}
+            // Dashes and spaces of any kind, as pasted text has them.
+            '-' | '\u{2010}'..='\u{2015}' => {}
+            c if c.is_whitespace() => {}
             'I' | 'L' => out.push('1'),
             'O' => out.push('0'),
             c if c.is_ascii_alphanumeric() => out.push(c),
@@ -87,8 +89,7 @@ pub enum RedeemOutcome {
         /// End of the plan, Unix milliseconds.
         expires_at_ms: u64,
     },
-    /// Unknown code, past its redeem-by date, used up, or already used by
-    /// this plan.
+    /// Unknown code, past its redeem-by date or used up.
     InvalidCode,
     /// The caller is not registered.
     NotRegistered,
@@ -207,77 +208,39 @@ fn peers(c: &Connection, device: &DeviceId) -> rusqlite::Result<Vec<DeviceId>> {
     rows.collect()
 }
 
-/// Brings the plans in line with the `allow` lists after `device` registered
-/// or redeemed. Returns when the plan that covers `device` now ends.
+/// Updates the plans after `device` registered, redeemed or was granted:
+/// the devices it reports as removed leave its plan (only itself when it
+/// says it `left`), then it and the devices that belong with it join.
+/// Returns when the plan that covers `device` now ends.
+///
+/// Nobody leaves a plan because of what the `allow` lists look like: the
+/// server cannot tell who removed whom from them.
 pub(crate) fn settle(
     c: &Connection,
     device: &DeviceId,
+    removed: &[DeviceId],
+    left: bool,
     now_ms: u64,
 ) -> rusqlite::Result<Option<u64>> {
     if let Some((plan, _)) = plan_of(c, device)? {
-        split(c, &plan, device)?;
+        let gone = if left {
+            std::slice::from_ref(device)
+        } else {
+            removed
+        };
+        for out in gone.iter().filter(|out| left || *out != device) {
+            c.execute(
+                "DELETE FROM plan_members WHERE device = ?1 AND plan = ?2",
+                params![key(out), plan.as_slice()],
+            )?;
+        }
     }
     join(c, device, now_ms)
 }
 
-/// When the devices of a plan no longer all belong together, keeps the
-/// largest part; among equally large parts the one with `device` (the one
-/// that just changed its list), else the one with the oldest member.
-fn split(c: &Connection, plan: &PlanId, device: &DeviceId) -> rusqlite::Result<()> {
-    let members: Vec<DeviceId> = {
-        let mut stmt = c.prepare_cached(
-            "SELECT device FROM plan_members WHERE plan = ?1 ORDER BY joined_at_ms, device",
-        )?;
-        let rows = stmt.query_map(params![plan.as_slice()], |row| device_at(row, 0))?;
-        rows.collect::<rusqlite::Result<_>>()?
-    };
-    if members.len() < 2 {
-        return Ok(());
-    }
-    let all: HashSet<DeviceId> = members.iter().copied().collect();
-    let mut seen: HashSet<DeviceId> = HashSet::new();
-    let mut parts: Vec<Vec<DeviceId>> = Vec::new();
-    for start in &members {
-        if !seen.insert(*start) {
-            continue;
-        }
-        let mut part = vec![*start];
-        let mut queue = VecDeque::from([*start]);
-        while let Some(next) = queue.pop_front() {
-            for peer in peers(c, &next)? {
-                if all.contains(&peer) && seen.insert(peer) {
-                    part.push(peer);
-                    queue.push_back(peer);
-                }
-            }
-        }
-        parts.push(part);
-    }
-    if parts.len() < 2 {
-        return Ok(());
-    }
-    let largest = parts.iter().map(Vec::len).max().unwrap_or(0);
-    let keep = parts
-        .iter()
-        .position(|part| part.len() == largest && part.contains(device))
-        .or_else(|| parts.iter().position(|part| part.len() == largest))
-        .unwrap_or(0);
-    for (index, part) in parts.iter().enumerate() {
-        if index == keep {
-            continue;
-        }
-        for gone in part {
-            c.execute(
-                "DELETE FROM plan_members WHERE device = ?1 AND plan = ?2",
-                params![key(gone), plan.as_slice()],
-            )?;
-        }
-    }
-    Ok(())
-}
-
 /// Lets the plan of `device`, or of a device that belongs with it, cover
-/// `device` and the devices that belong with it and have no plan running.
+/// `device` and the devices that belong with it and have no plan running,
+/// up to [`PLAN_MAX_DEVICES`].
 fn join(c: &Connection, device: &DeviceId, now_ms: u64) -> rusqlite::Result<Option<u64>> {
     let peers = peers(c, device)?;
     let mut plan = active_plan_of(c, device, now_ms)?;
@@ -289,20 +252,30 @@ fn join(c: &Connection, device: &DeviceId, now_ms: u64) -> rusqlite::Result<Opti
             }
         }
     }
-    let Some((plan, expires)) = plan else {
+    let Some((plan, _)) = plan else {
         return Ok(None);
     };
-    for covered in std::iter::once(device).chain(peers.iter()) {
-        if active_plan_of(c, covered, now_ms)?.is_none() {
-            // Replaces what is left of a plan that has ended.
-            c.execute(
-                "INSERT OR REPLACE INTO plan_members (device, plan, joined_at_ms)
-                 VALUES (?1, ?2, ?3)",
-                params![key(covered), plan.as_slice(), ms(now_ms)],
-            )?;
+    let mut covered: i64 = c.query_row(
+        "SELECT COUNT(*) FROM plan_members WHERE plan = ?1",
+        params![plan.as_slice()],
+        |row| row.get(0),
+    )?;
+    for joining in std::iter::once(device).chain(peers.iter()) {
+        if active_plan_of(c, joining, now_ms)?.is_some() {
+            continue;
         }
+        if covered >= PLAN_MAX_DEVICES {
+            break;
+        }
+        // Replaces what is left of a plan that has ended.
+        c.execute(
+            "INSERT OR REPLACE INTO plan_members (device, plan, joined_at_ms)
+             VALUES (?1, ?2, ?3)",
+            params![key(joining), plan.as_slice(), ms(now_ms)],
+        )?;
+        covered += 1;
     }
-    Ok(Some(expires))
+    Ok(active_plan_of(c, device, now_ms)?.map(|(_, expires)| expires))
 }
 
 /// The plan `device` belongs to, created (already ended) when it has none.
@@ -382,12 +355,9 @@ fn redeem(
     let Some((days, max_uses, uses, redeem_by)) = found else {
         return Ok(RedeemOutcome::InvalidCode);
     };
-    if uses >= max_uses || redeem_by.is_some_and(|deadline| deadline <= ms(now_ms)) {
-        return Ok(RedeemOutcome::InvalidCode);
-    }
     // A device that belongs with a covered one extends that plan.
-    settle(c, device, now_ms)?;
-    if let Some((plan, _)) = plan_of(c, device)? {
+    settle(c, device, &[], false, now_ms)?;
+    if let Some((plan, expires)) = plan_of(c, device)? {
         let used = c
             .query_row(
                 "SELECT 1 FROM code_uses WHERE code = ?1 AND plan = ?2",
@@ -397,8 +367,19 @@ fn redeem(
             .optional()?
             .is_some();
         if used {
-            return Ok(RedeemOutcome::InvalidCode);
+            // Asked again, for example after a lost answer: the code stays
+            // applied once. Invalid once that plan has ended.
+            return Ok(if expires > now_ms {
+                RedeemOutcome::Redeemed {
+                    expires_at_ms: expires,
+                }
+            } else {
+                RedeemOutcome::InvalidCode
+            });
         }
+    }
+    if uses >= max_uses || redeem_by.is_some_and(|deadline| deadline <= ms(now_ms)) {
+        return Ok(RedeemOutcome::InvalidCode);
     }
     let (plan, expires) = plan_for(c, device, "code", None, now_ms, new_id)?;
     let until = extend(c, &plan, expires, days, now_ms)?;
@@ -454,7 +435,7 @@ impl Db {
         let new_id = new_plan_id()?;
         self.call(move |c| {
             let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            settle(&tx, &device, now_ms)?;
+            settle(&tx, &device, &[], false, now_ms)?;
             let (plan, expires) =
                 plan_for(&tx, &device, "grant", note.as_deref(), now_ms, &new_id)?;
             let until = extend(&tx, &plan, expires, days, now_ms)?;

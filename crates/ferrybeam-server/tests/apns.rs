@@ -380,6 +380,8 @@ async fn server_pushes_to_ios_devices_and_clears_dead_tokens() {
             platform: Platform::Ios,
             push,
             allow: vec![allow],
+            removed: Vec::new(),
+            left: false,
         };
         let client = client.clone();
         async move { client.register_device(&request).await }

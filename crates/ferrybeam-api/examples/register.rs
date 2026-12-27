@@ -51,6 +51,8 @@ async fn main() -> Result<(), ClientError> {
                 platform: Platform::Cli,
                 push: None,
                 allow,
+                removed: Vec::new(),
+                left: false,
             })
             .await?;
         println!("registered (created: {})", response.created);

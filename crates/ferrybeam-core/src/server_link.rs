@@ -59,6 +59,10 @@ use crate::{
 
 /// Settings key of the push registration (JSON of [`PushRegistration`]).
 pub(crate) const PUSH_TOKEN_KEY: &str = "push_token";
+/// Settings key that is set from leaving the group until the server was told.
+pub(crate) const LEFT_KEY: &str = "plan_left";
+/// Removed devices reported per registration at most (the server takes 512).
+const MAX_REMOVED: usize = 256;
 /// Settings key of the plan the server last reported (JSON of [`SavedPlan`]).
 const PLAN_KEY: &str = "plan";
 /// Coming to the foreground asks about the plan again when the last answer
@@ -97,6 +101,10 @@ const IDLE: Duration = Duration::from_secs(3600);
 struct Registration {
     allow: Vec<DeviceId>,
     token: Option<PushRegistration>,
+    /// Devices the roster says were removed from the group.
+    removed: Vec<DeviceId>,
+    /// This device left its group and has not told the server yet.
+    left: bool,
 }
 
 /// The plan a server last reported for this device, and which server.
@@ -116,6 +124,8 @@ struct LinkState {
     plan_asked: Option<Instant>,
     /// When to register again only to learn the plan.
     plan_refresh_at: Option<Instant>,
+    /// A plan covered this device when last looked at.
+    plan_live: bool,
     /// `None` = not registered (with the current client).
     registered: Option<Registration>,
     /// Members or push token may have changed.
@@ -151,6 +161,7 @@ impl Default for LinkState {
             plan: None,
             plan_asked: None,
             plan_refresh_at: None,
+            plan_live: false,
             registered: None,
             dirty: true,
             register_failures: 0,
@@ -193,6 +204,9 @@ pub(crate) struct ServerLink {
     state: Mutex<LinkState>,
     kick: Arc<Notify>,
     fetch_lock: tokio::sync::Mutex<()>,
+    /// Held while a registration (or a redeem, which depends on what the
+    /// server was last told) is under way: they go one after the other.
+    register_lock: tokio::sync::Mutex<()>,
     pub stats: Stats,
 }
 
@@ -202,6 +216,7 @@ impl ServerLink {
             state: Mutex::new(LinkState::default()),
             kick: Arc::new(Notify::new()),
             fetch_lock: tokio::sync::Mutex::new(()),
+            register_lock: tokio::sync::Mutex::new(()),
             stats: Stats::default(),
         }
     }
@@ -288,20 +303,31 @@ fn kick(inner: &Inner) {
 
 /// The registration this device wants the server to hold.
 fn wanted(inner: &Inner) -> Result<Registration> {
-    let mut allow: Vec<DeviceId> = inner
+    // A device that is out itself knows no other device any more, so it
+    // reports nobody.
+    let (members, gone): (Vec<_>, Vec<_>) = inner
         .store
-        .active_members()?
+        .all_members()?
         .into_iter()
-        .map(|m| m.device)
-        .filter(|d| *d != inner.me)
-        .collect();
+        .filter(|m| m.device != inner.me)
+        .partition(|m| m.active);
+    let mut allow: Vec<DeviceId> = members.into_iter().map(|m| m.device).collect();
     allow.sort();
+    let mut removed: Vec<DeviceId> = gone.into_iter().map(|m| m.device).collect();
+    removed.sort();
+    removed.truncate(MAX_REMOVED);
+    let left = inner.store.setting(LEFT_KEY)?.is_some();
     // A value that does not parse counts as none.
     let token = inner
         .store
         .setting(PUSH_TOKEN_KEY)?
         .and_then(|saved| serde_json::from_str::<PushRegistration>(&saved).ok());
-    Ok(Registration { allow, token })
+    Ok(Registration {
+        allow,
+        token,
+        removed,
+        left,
+    })
 }
 
 /// Why a server interaction failed.
@@ -347,16 +373,31 @@ fn note_rate_limit(inner: &Inner, error: &ClientError) -> bool {
 }
 
 async fn register_now(inner: &Arc<Inner>, client: &Client) -> std::result::Result<(), Failure> {
-    let want = wanted(inner).map_err(Failure::Local)?;
+    let _one_at_a_time = inner.server.register_lock.lock().await;
+    register_locked(inner, client).await
+}
+
+/// [`register_now`] for a caller that holds the registration lock.
+async fn register_locked(inner: &Arc<Inner>, client: &Client) -> std::result::Result<(), Failure> {
+    let mut want = wanted(inner).map_err(Failure::Local)?;
     let request = RegisterDeviceRequest {
         platform: api::Platform::parse(inner.cfg.platform.as_str()),
         push: want.token.clone(),
         allow: want.allow.iter().map(to_api).collect(),
+        removed: want.removed.iter().map(to_api).collect(),
+        left: want.left,
     };
     let response = client
         .register_device(&request)
         .await
         .map_err(Failure::Server)?;
+    if want.left {
+        // Told once: a plan this device gets later is its own.
+        if let Err(e) = inner.store.set_setting(LEFT_KEY, None) {
+            warn!("the note about leaving could not be cleared: {e}");
+        }
+        want.left = false;
+    }
     bump(&inner.server.stats.registrations);
     let limit = usize::try_from(response.limits.max_envelope_bytes).unwrap_or(usize::MAX);
     note_plan(inner, response.plan);
@@ -464,8 +505,31 @@ pub(crate) async fn register_before_shutdown(inner: &Arc<Inner>) {
     let _ = time::timeout(limit, task).await;
 }
 
-/// Takes in what the server says about this device's plan.
-fn note_plan(inner: &Arc<Inner>, plan: Option<api::Plan>) {
+/// Reads the plan saved by an earlier run. Called before the first
+/// registration, whose answer replaces it.
+pub(crate) fn load_plan(inner: &Inner) {
+    if let Ok(Some(saved)) = inner.store.setting(PLAN_KEY) {
+        // A value that does not parse counts as none.
+        lock(&inner.server.state).plan = serde_json::from_str(&saved).ok();
+        let covered = plan(inner).is_some();
+        lock(&inner.server.state).plan_live = covered;
+    }
+}
+
+/// The mailbox answer says when this device's plan ends (0 = none): when
+/// that is news, register again to learn the plan.
+fn note_plan_hint(inner: &Inner, expires_at_ms: u64) {
+    let mut st = lock(&inner.server.state);
+    let known = st.plan.as_ref().map_or(0, |p| p.expires_at_ms);
+    let ended = |t: u64| t <= hlc::wall_ms();
+    if known != expires_at_ms && !(ended(known) && ended(expires_at_ms)) {
+        st.plan_refresh_at = Some(Instant::now());
+    }
+}
+
+/// Takes in what the server says about this device's plan. Returns whether
+/// the device became covered by it.
+fn note_plan(inner: &Arc<Inner>, plan: Option<api::Plan>) -> bool {
     let new = plan.map(|p| SavedPlan {
         server: inner.server_url().unwrap_or_default(),
         expires_at_ms: p.expires_at_ms,
@@ -475,7 +539,7 @@ fn note_plan(inner: &Arc<Inner>, plan: Option<api::Plan>) {
     {
         let mut st = lock(&inner.server.state);
         if st.plan == new {
-            return;
+            return false;
         }
         st.plan = new.clone();
     }
@@ -483,22 +547,35 @@ fn note_plan(inner: &Arc<Inner>, plan: Option<api::Plan>) {
     if let Err(e) = inner.store.set_setting(PLAN_KEY, saved.as_deref()) {
         warn!("the plan could not be saved: {e}");
     }
+    let covered = self::plan(inner).is_some();
+    lock(&inner.server.state).plan_live = covered;
     inner.bump_policy();
     inner.emit(Event::PlanChanged);
-    if !was_covered && self::plan(inner).is_some() {
+    if !was_covered && covered {
         info!("this device is covered by a plan now");
-        // The official relay picks a connection's speed when the device
-        // connects: connect again.
-        let running = inner.net().is_some_and(|net| net.relay_enabled);
-        if running && inner.settings().relay == RelayChoice::Official {
-            let node = inner.clone();
-            inner.rt.spawn(async move {
-                if let Err(e) = net::restart(&node).await {
-                    warn!("reconnecting for the plan failed: {e}");
-                }
-            });
-        }
     }
+    !was_covered && covered
+}
+
+/// The official relay picks a connection's speed when a device connects.
+/// After the user redeemed a code here, connect again so the plan's speed
+/// applies at once; other devices get it when the relay next asks.
+fn reconnect_for_plan(inner: &Arc<Inner>) {
+    let running = inner.net().is_some_and(|net| net.relay_enabled);
+    if !running || inner.settings().relay != RelayChoice::Official {
+        return;
+    }
+    let node = inner.clone();
+    inner.rt.spawn(async move {
+        // A start that fails leaves the device without a network: try again.
+        for wait in [0, 2, 10, 30] {
+            time::sleep(Duration::from_secs(wait)).await;
+            match net::restart(&node).await {
+                Ok(()) | Err(Error::Shutdown) => return,
+                Err(e) => warn!("reconnecting for the plan failed: {e}"),
+            }
+        }
+    });
 }
 
 /// The plan that covers this device right now, if any: what the server in
@@ -515,6 +592,19 @@ pub(crate) fn plan(inner: &Inner) -> Option<Plan> {
         expires_at_ms: saved.expires_at_ms,
         relay_file_cap: saved.relay_file_cap,
     })
+}
+
+/// Announces a plan that ran out. Returns when the running one ends.
+fn watch_plan_end(inner: &Inner) -> Option<Instant> {
+    let plan = plan(inner);
+    let was_live = std::mem::replace(&mut lock(&inner.server.state).plan_live, plan.is_some());
+    if was_live && plan.is_none() {
+        info!("the plan has ended");
+        inner.bump_policy();
+        inner.emit(Event::PlanChanged);
+    }
+    let left = plan?.expires_at_ms.saturating_sub(hlc::wall_ms());
+    Instant::now().checked_add(Duration::from_millis(left))
 }
 
 /// Largest file that may travel over the official relay: the built-in cap,
@@ -539,19 +629,33 @@ pub(crate) async fn redeem(inner: &Arc<Inner>, code: &str) -> Result<Plan> {
             let Some(client) = client(&node) else {
                 return Err(Error::Unsupported("no server is in use".into()));
             };
-            if lock(&node.server.state).registered.is_none()
-                && !ensure_registered(&node, node.cfg.tuning.server_register_timeout).await
-            {
-                return Err(Error::Network("the server could not be reached".into()));
+            // The code goes to the plan the server thinks this device is
+            // in: tell it first who the device belongs with now, and that
+            // it left a group, and let no registration come in between.
+            let _one_at_a_time = node.server.register_lock.lock().await;
+            let told = lock(&node.server.state).registered.clone();
+            if told.is_none() || told != wanted(&node).ok() {
+                if let Err(failure) = register_locked(&node, &client).await {
+                    note_register_failure(&node, &failure, node.net().is_some());
+                    return Err(Error::Network("the server could not be reached".into()));
+                }
             }
             match client.redeem_code(&code).await {
                 Ok(response) => {
-                    note_plan(&node, Some(response.plan));
+                    if note_plan(&node, Some(response.plan)) {
+                        reconnect_for_plan(&node);
+                    }
+                    // An older registration answer may still be on its way.
+                    lock(&node.server.state).plan_refresh_at = Some(Instant::now());
+                    kick(&node);
                     plan(&node).ok_or_else(|| Error::InvalidState("the plan has ended".into()))
                 }
                 Err(e) if e.code() == Some(ApiCode::InvalidCode) => Err(Error::InvalidCode),
+                // Too many attempts hold back this call only, not the mailbox.
+                Err(e) if e.code() == Some(ApiCode::RateLimited) => Err(Error::Network(
+                    "too many attempts; try again in a minute".into(),
+                )),
                 Err(e) => {
-                    note_rate_limit(&node, &e);
                     if e.code() == Some(ApiCode::NotFound) {
                         // The server lost this device: register again.
                         lock(&node.server.state).registered = None;
@@ -634,6 +738,9 @@ async fn fetch_now(
             .fetch_mailbox(Some(FETCH_PAGE))
             .await
             .map_err(Failure::Server)?;
+        if let Some(expires_at_ms) = page.plan_expires_at_ms {
+            note_plan_hint(inner, expires_at_ms);
+        }
         let mut done_upto = None;
         let mut local_error = None;
         for message in &page.messages {
@@ -1284,10 +1391,6 @@ pub(crate) async fn handle_push(inner: &Arc<Inner>, payload: &str) -> Result<()>
 
 /// Starts the background task of the server client.
 pub(crate) fn spawn(inner: &Arc<Inner>) {
-    if let Ok(Some(saved)) = inner.store.setting(PLAN_KEY) {
-        // A value that does not parse counts as none.
-        lock(&inner.server.state).plan = serde_json::from_str(&saved).ok();
-    }
     if inner.store.outbox_len().unwrap_or(0) > 0 {
         let mut st = lock(&inner.server.state);
         st.outbox_nonempty = true;
@@ -1341,6 +1444,15 @@ async fn run(
 
 /// Does whatever is due. Returns when to look again.
 async fn step(inner: &Arc<Inner>) -> Instant {
+    let plan_end = watch_plan_end(inner);
+    let next = step_server(inner).await;
+    plan_end
+        .map_or(next, |end| next.min(end))
+        .max(Instant::now() + Duration::from_millis(10))
+}
+
+/// The part of [`step`] that talks to the server.
+async fn step_server(inner: &Arc<Inner>) -> Instant {
     let now = Instant::now();
     let far = now + IDLE;
     let Some(client) = client(inner) else {

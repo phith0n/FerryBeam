@@ -69,7 +69,7 @@ server. None of them needs network access beyond loopback.
 | `reconnect.rs` | A peer that dies without a goodbye and comes straight back is not shut out by the stale connection. |
 | `lifecycle.rs` | Pairing answers racing shutdown, unreachable vs. interrupted pairings, quick shutdown, what a restart writes, cleared data meaning a new identity, releasing files on shutdown. |
 | `storage.rs` | Files kept inside the data directory: moving the data directory, export and cleanup, files handed over for sending, orphan sweeping, storage warnings. |
-| `server_mailbox.rs` | The built-in server client against an in-process `ferrybeam-server`: mailbox delivery without duplicates, push payloads, the allow list following membership, an unreachable or full server, rate limits, wake requests. |
+| `server_mailbox.rs` | The built-in server client against an in-process `ferrybeam-server`: mailbox delivery without duplicates, push payloads, the allow list following membership, an unreachable or full server, rate limits, wake requests; plans: redeeming, learning, remembering and losing one, reporting removed and leaving devices, the relay file cap. |
 | `ble.rs` | Bluetooth as the only transport, using an in-memory radio (range, ~100 KB/s, link cuts, adapter state); one device losing its network and leaving Bluetooth again. The long ones among these are ignored; run them after a change to connection policy: `cargo test -p ferrybeam-core --test ble -- --ignored` (8 minutes). |
 | `review_ble.rs`, `review_msgs.rs` | Security-review reproductions kept as regression tests; each `holds_*` test in `review_msgs.rs` asserts a protection. |
 | `shared.rs` | The process-wide shared node driven from plain threads, as JNI code calls it. |
@@ -94,9 +94,11 @@ rewritten.
 | `auth.rs` | Request signatures, timestamp window, nonce replay. |
 | `limits.rs` | Envelope and mailbox size, expiry and cleanup, rate limits, client address behind a reverse proxy. |
 | `relay_auth.rs` | The `iroh-relay` admission callback. |
+| `plan.rs` | Plans: which devices join and leave, the device limit, activation codes, what devices and the relay are told, a database from before plans. |
+| `admin.rs` | The operator commands of the binary, next to a running server; the invocations without a command. |
 | `fcm.rs`, `apns.rs` | The FCM HTTP v1 and APNs senders against mock Google / Apple servers (token exchange, request format, error handling). |
 | `lifecycle.rs` | Persistence across restarts. |
-| `log_redaction.rs` | No envelope content, full push token or relay token in logs (kept in its own test binary on purpose). |
+| `log_redaction.rs` | No envelope content, full push token, relay token or activation code in logs (kept in its own test binary on purpose). |
 
 ### `ferrybeam-cli/tests/cli.rs`
 

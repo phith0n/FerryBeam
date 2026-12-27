@@ -1526,6 +1526,32 @@ class L10nZh extends L10n {
   String updateNotesTitle(String version) {
     return '$version 更新内容';
   }
+
+  @override
+  String get plusIntro => '设备不在同一网络时，传输可能较慢。FerryBeam Plus 可加快这类传输，并支持更大的文件。';
+
+  @override
+  String plusActiveUntil(String date) {
+    return '有效期至 $date';
+  }
+
+  @override
+  String get plusCode => '激活码';
+
+  @override
+  String get plusAddCode => '输入新的激活码可延长有效期。';
+
+  @override
+  String get plusActivate => '激活';
+
+  @override
+  String get plusCodeInvalid => '激活码无效。可能输入有误、已过期或已被使用。';
+
+  @override
+  String get plusCodeFailed => '暂时无法验证激活码。请检查网络，稍后重试。';
+
+  @override
+  String get plusActivated => 'FerryBeam Plus 已开启，你的其他设备会自动生效。';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -3052,4 +3078,30 @@ class L10nZhHant extends L10nZh {
   String updateNotesTitle(String version) {
     return '$version 更新內容';
   }
+
+  @override
+  String get plusIntro => '裝置不在同一網路時，傳輸可能較慢。FerryBeam Plus 可加快這類傳輸，並支援更大的檔案。';
+
+  @override
+  String plusActiveUntil(String date) {
+    return '有效期限至 $date';
+  }
+
+  @override
+  String get plusCode => '啟用碼';
+
+  @override
+  String get plusAddCode => '輸入新的啟用碼可延長有效期限。';
+
+  @override
+  String get plusActivate => '啟用';
+
+  @override
+  String get plusCodeInvalid => '啟用碼無效。可能輸入有誤、已過期或已被使用。';
+
+  @override
+  String get plusCodeFailed => '暫時無法驗證啟用碼。請檢查網路，稍後重試。';
+
+  @override
+  String get plusActivated => 'FerryBeam Plus 已開啟，你的其他裝置會自動生效。';
 }

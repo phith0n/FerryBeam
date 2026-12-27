@@ -19,6 +19,7 @@ import {
   type Member,
   type NodeEvent,
   type PairingRequestInfo,
+  type Plan,
   type Scope,
   type SendTo,
   type Settings,
@@ -118,6 +119,8 @@ export class AppStore {
   /** What the kept files take, as last read; null before the first read or after a failed one. */
   storage: StorageUsage | null = null;
   storageUnknown = false;
+  /** What the backend last said about the plan. */
+  private lastPlan: Plan | null = null;
   private serviceTimer: ReturnType<typeof setInterval> | null = null;
   private serviceDownSince: number | null = null;
   private serviceChecking = false;
@@ -269,6 +272,16 @@ export class AppStore {
     return [...this.uploads.values()].filter((u) => u.item === id);
   }
 
+  /** The plan that covers this device now; it ends by the clock, without an event. */
+  get plan(): Plan | null {
+    return this.lastPlan && this.lastPlan.expires_at_ms > Date.now() ? this.lastPlan : null;
+  }
+
+  /** Largest file this browser can send or receive. */
+  get maxFileBytes(): number {
+    return Math.max(WEB_MAX_FILE_BYTES, this.plan?.relay_file_cap ?? 0);
+  }
+
   /** Any transfer under way: closing the page would interrupt it. */
   get busy(): boolean {
     if (this.uploads.size > 0 || this.preparing.size > 0) return true;
@@ -290,6 +303,7 @@ export class AppStore {
       void this.pump(this.events);
       this.self = await this.backend.device();
       this.circle = await this.backend.circle();
+      this.lastPlan = await this.backend.plan();
       for (const u of await this.backend.uploads()) this.uploads.set(u.upload_id, u);
       for (const r of await this.backend.pendingPairingRequests()) this.addRequest(r);
       this.wasList = this.listMode;
@@ -411,6 +425,9 @@ export class AppStore {
       case 'circle_changed':
         void this.reloadCircle();
         break;
+      case 'plan_changed':
+        void this.reloadPlan();
+        break;
       case 'pairing_request': {
         const { event: _tag, ...request } = event;
         this.addRequest(request);
@@ -439,6 +456,7 @@ export class AppStore {
       case 'lagged':
         this.markDirty(null);
         void this.reloadCircle();
+        void this.reloadPlan();
         break;
       case 'storage_warning':
         break;
@@ -480,6 +498,15 @@ export class AppStore {
     const circle = this.circle;
     if (!circle) return;
     this.circle = { members: circle.members.map((m) => (m.id === device ? { ...m, state } : m)) };
+    this.notify();
+  }
+
+  private async reloadPlan(): Promise<void> {
+    try {
+      this.lastPlan = await this.backend.plan();
+    } catch {
+      return;
+    }
     this.notify();
   }
 
@@ -785,6 +812,18 @@ export class AppStore {
     this.notify();
   }
 
+  /** The page is on screen again: whether the devices still answer, and the plan. */
+  async checkPresence(): Promise<void> {
+    if (this.phase !== 'ready') return;
+    await this.backend.checkPresence().catch(() => {}); // stopping: nothing to check
+  }
+
+  /** Redeems an activation code: `plan` is then what it results in. */
+  async redeemCode(code: string): Promise<void> {
+    this.lastPlan = await this.backend.redeemCode(code);
+    this.notify();
+  }
+
   /** Reads how much space the kept files take. */
   async refreshStorage(): Promise<void> {
     try {
@@ -833,6 +872,7 @@ export class AppStore {
     this.preparing.clear();
     this.removedAlert = false;
     this.settings = null;
+    this.lastPlan = null;
     this.storage = null;
     this.storageUnknown = false;
     this.seen.clear();
@@ -862,19 +902,19 @@ export const WEB_AUTO_DOWNLOAD_LIMIT = 20 * MiB;
 
 /** "Download automatically" is on: some files download by themselves. */
 export function autoDownloadOn(s: Settings): boolean {
-  return autoDownloadUpTo(s) > 0;
+  return autoDownloadUpTo(s, WEB_MAX_FILE_BYTES) > 0;
 }
 
 /**
  * Files up to this size download by themselves in a browser. Every transfer
  * of a browser is on the shared relay, so besides the automatic download
  * limit the slow-link rule (`slow_files`: larger files wait for the user)
- * and the shared relay's cap (`WEB_MAX_FILE_BYTES`) apply.
+ * and the shared relay's cap (`cap`: `AppStore.maxFileBytes`) apply.
  */
-export function autoDownloadUpTo(s: Settings): number {
+export function autoDownloadUpTo(s: Settings, cap: number): number {
   const limit = s.auto_download_limit ?? Infinity;
   const slow = s.slow_files === 'never' ? 0 : s.slow_files === 'unlimited' ? Infinity : s.slow_files;
-  return Math.min(limit, slow, WEB_MAX_FILE_BYTES);
+  return Math.min(limit, slow, cap);
 }
 
 /** `s` with "Download automatically" switched on (the browser default) or off (0: never). */

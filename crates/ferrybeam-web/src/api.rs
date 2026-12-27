@@ -214,6 +214,8 @@ async fn dispatch(node: &Node, method: &str, args: &Args) -> Result<String, Fail
             node.check_presence();
             NOTHING.into()
         }
+        "plan" => json(&node.plan())?,
+        "redeem_code" => json(&node.redeem_code(args.string(0)?).await?)?,
         "create_pairing_ticket" => json(&node.create_pairing_ticket(args.ticket_kind(0)?).await?)?,
         "void_pairing_tickets" => {
             node.void_pairing_tickets();

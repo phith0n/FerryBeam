@@ -141,7 +141,7 @@ internal network between the relay and the server.
 | Party | Sees | Does not see |
 |---|---|---|
 | Relay | Device IDs and IP addresses of connected devices, which devices exchange packets, and how much and when. | Any content; QUIC is encrypted end to end. |
-| Server | Registered device IDs, platforms, push tokens, `allow` lists (so which devices form a circle), and the sender, recipient, size and time of each envelope. Client IP addresses. | Message text, file names, roster contents, files. Files never go through it. |
+| Server | Registered device IDs, platforms, push tokens, `allow` lists (so which devices form a circle), which devices were removed from a circle, plans and the codes used for them, and the sender, recipient, size and time of each envelope. Client IP addresses. | Message text, file names, roster contents, files. Files never go through it. |
 | FCM / APNs | That a push was sent to a device, the sender's device ID, and the sealed envelope when one is embedded. | The content of the envelope. |
 | Apple's App Store lookup | The IP address and time of the iPhone app's update check, for the bundle identifier `app.ferrybeam`. | Which device or user asks; the request carries nothing else. |
 | Download site | The IP address and time of an app's update check and of a package download. | Which device or user asks: the requests carry no device ID, only the version of the app's library as the user agent. |
@@ -269,8 +269,15 @@ only by the user; the client first checks that the listening process holds that 
 
 - A device that has been removed is still registered with the server until it notices, so it can still connect to the
   official relay; it cannot reach any content, because members refuse its sessions.
-- The relay's speed limit applies per connection, not per device or user.
-- The server learns the shape of each circle from the registered `allow` lists.
+- The relay's speed limit applies per connection, not per device or user, and is set when the device connects: a device
+  whose plan has ended keeps the plan's speed until it reconnects.
+- Any registered device can try activation codes. A rate limit per device and the length of the codes (75 random bits)
+  make guessing one hopeless.
+- Any member of a circle can report the others as removed and keep the plan for itself; members are trusted, and each
+  can remove the others anyway.
+- When no device of a circle runs a version that reports removals, a removed device stays covered until the plan ends
+  and brings devices it pairs with into the plan, up to the plan's device limit.
+- The server learns the shape of each circle from the registered `allow` lists, and which devices were removed from it.
 - The update signing key is a secret of the release workflow, next to the keys that sign the packages themselves:
   someone who takes over the repository's release workflow can publish an update that the apps accept. The Windows
   installer carries no code signature of its own, so there the manifest's signature is the only check.

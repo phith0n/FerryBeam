@@ -312,6 +312,16 @@ class RustBackend implements FerryBeamBackend {
       _call((n) => n.setSettings(settings: settingsToCore(settings)));
 
   @override
+  Future<Plan?> plan() => _call((n) async {
+    final raw = await n.plan();
+    return raw == null ? null : planFromCore(raw);
+  });
+
+  @override
+  Future<Plan> redeemCode(String code) =>
+      _call((n) async => planFromCore(await n.redeemCode(code: code)));
+
+  @override
   Future<void> setPushToken({
     required String provider,
     String? token,

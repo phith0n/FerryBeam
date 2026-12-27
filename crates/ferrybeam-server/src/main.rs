@@ -1,7 +1,10 @@
 //! The `ferrybeam-server` executable: loads configuration, sets up logging,
-//! runs the server until SIGINT / SIGTERM, then shuts down gracefully.
+//! runs the server until SIGINT / SIGTERM, then shuts down gracefully. With a
+//! subcommand it runs that operator command instead (see `admin.rs`).
 
-use std::{path::PathBuf, process::ExitCode};
+mod admin;
+
+use std::{io::Write, path::PathBuf, process::ExitCode};
 
 use clap::Parser;
 use ferrybeam_server::{
@@ -17,7 +20,7 @@ use tracing_subscriber::EnvFilter;
 struct Cli {
     /// Path to the TOML configuration file. Without it, defaults plus
     /// FERRYBEAM__* environment overrides are used.
-    #[arg(long, short, env = "FERRYBEAM_CONFIG")]
+    #[arg(long, short, env = "FERRYBEAM_CONFIG", global = true)]
     config: Option<PathBuf>,
 
     /// Load and validate the configuration, print it (secrets redacted) and exit.
@@ -29,6 +32,10 @@ struct Cli {
     /// health check, so the image needs no curl.
     #[arg(long, value_name = "URL", num_args = 0..=1, default_missing_value = "")]
     healthcheck: Option<String>,
+
+    /// Without a command the server runs.
+    #[command(subcommand)]
+    command: Option<admin::Command>,
 }
 
 /// `http://<loopback or configured address>:<port>/healthz` for the public listener.
@@ -119,6 +126,19 @@ async fn main() -> ExitCode {
             url.clone()
         };
         return healthcheck(&url).await;
+    }
+    if let Some(command) = cli.command {
+        return match admin::run(command, &config.server.database).await {
+            Ok(text) => {
+                // A closed pipe (`| head`) is not an error.
+                let _ = std::io::stdout().write_all(text.as_bytes());
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("ferrybeam-server: {e}");
+                ExitCode::FAILURE
+            }
+        };
     }
     init_logging(&config);
     info!(

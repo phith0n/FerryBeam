@@ -15,6 +15,7 @@ import '../update_notes.dart';
 import '../widgets/adaptive.dart';
 import '../widgets/page_frame.dart';
 import 'connection_settings.dart';
+import 'plus_page.dart';
 import 'storage_section.dart';
 
 /// The settings page: how the app behaves on this device, in everyday
@@ -194,6 +195,18 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ),
         ),
+        if (PlusAccess.of(context) != PlusAccess.hidden) ...[
+          const SizedBox(height: 24),
+          PaperCard(
+            child: SettingRow(
+              key: const ValueKey('open-plus'),
+              title: plusName,
+              subtitle: plusStatus(context),
+              onTap: () => PlusPage.open(context),
+              trailing: Icon(Icons.chevron_right_rounded, color: c.inkFaint),
+            ),
+          ),
+        ],
         // Everything technical is one row away, on its own page; the
         // default needs nothing from the user.
         const SizedBox(height: 24),
@@ -366,10 +379,13 @@ Widget _autoDownloadSetting() => ChoiceSetting<int>(
   },
 );
 
-/// A size as the user picks it: whole megabytes without decimals ("10 MB",
-/// not "10.0 MB").
-String _roundSize(int bytes) =>
-    bytes % _mb == 0 ? '${bytes ~/ _mb} MB' : formatBytes(bytes);
+/// A size as the user picks it: whole gigabytes and megabytes without
+/// decimals ("10 MB", not "10.0 MB").
+String _roundSize(int bytes) => bytes > 0 && bytes % (1024 * _mb) == 0
+    ? '${bytes ~/ (1024 * _mb)} GB'
+    : bytes % _mb == 0
+    ? '${bytes ~/ _mb} MB'
+    : formatBytes(bytes);
 
 /// "When the connection is slow" (the core's `slow_files`, a rule of the
 /// receiving device): ask above a size (10 MB by default), never ask, or

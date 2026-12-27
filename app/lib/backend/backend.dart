@@ -163,6 +163,15 @@ abstract interface class FerryBeamBackend {
   /// `node.set_settings(..)`.
   Future<void> setSettings(NodeSettings settings);
 
+  /// `node.plan()`: the plan that covers this device now, or null.
+  Future<Plan?> plan();
+
+  /// `node.redeem_code(code)`: applies an activation code to this device
+  /// and the user's other devices; returns the plan they then have. Throws
+  /// `invalid_code` (unknown, expired or used up), `unsupported` (no server
+  /// in use) or `network`.
+  Future<Plan> redeemCode(String code);
+
   /// `node.set_push_token(..)`: [provider] is `fcm`, `apns` or
   /// `apns-sandbox`, [topic] the app's bundle identifier (APNs only);
   /// [token] `null` unregisters.

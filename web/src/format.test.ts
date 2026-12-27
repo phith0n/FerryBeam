@@ -47,8 +47,8 @@ describe('format', () => {
     const small = { name: 'a.txt', size: 10 };
     const atLimit = { name: 'b.bin', size: WEB_MAX_FILE_BYTES };
     const over = { name: 'c.mov', size: WEB_MAX_FILE_BYTES + 1 };
-    expect(splitByWebLimit([small, over, atLimit])).toEqual({ ok: [small, atLimit], tooLarge: [over] });
-    expect(splitByWebLimit([])).toEqual({ ok: [], tooLarge: [] });
+    expect(splitByWebLimit([small, over, atLimit], WEB_MAX_FILE_BYTES)).toEqual({ ok: [small, atLimit], tooLarge: [over] });
+    expect(splitByWebLimit([], WEB_MAX_FILE_BYTES)).toEqual({ ok: [], tooLarge: [] });
   });
 
   it('opens only kept files named .pdf as PDFs, whatever type was claimed', () => {

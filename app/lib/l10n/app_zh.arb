@@ -452,5 +452,13 @@
   "updateBannerRequired": "需要更新到 FerryBeam {version} 才能继续发送。",
   "updateRequiredNotice": "当前版本的 FerryBeam 已不能发送，更新后即可继续发送。",
   "updateNotes": "更新内容",
-  "updateNotesTitle": "{version} 更新内容"
+  "updateNotesTitle": "{version} 更新内容",
+  "plusIntro": "设备不在同一网络时，传输可能较慢。FerryBeam Plus 可加快这类传输，并支持更大的文件。",
+  "plusActiveUntil": "有效期至 {date}",
+  "plusCode": "激活码",
+  "plusAddCode": "输入新的激活码可延长有效期。",
+  "plusActivate": "激活",
+  "plusCodeInvalid": "激活码无效。可能输入有误、已过期或已被使用。",
+  "plusCodeFailed": "暂时无法验证激活码。请检查网络，稍后重试。",
+  "plusActivated": "FerryBeam Plus 已开启，你的其他设备会自动生效。"
 }

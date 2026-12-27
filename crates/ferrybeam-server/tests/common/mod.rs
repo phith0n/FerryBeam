@@ -157,6 +157,8 @@ pub async fn register(client: &Client, allow: &[DeviceId], token: Option<&str>) 
             platform: Platform::Cli,
             push: token.map(PushRegistration::fcm),
             allow: allow.to_vec(),
+            removed: Vec::new(),
+            left: false,
         })
         .await
         .expect("register");

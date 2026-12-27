@@ -2697,6 +2697,54 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'What’s new in {version}'**
   String updateNotesTitle(String version);
+
+  /// No description provided for @plusIntro.
+  ///
+  /// In en, this message translates to:
+  /// **'When your devices are on different networks, transfers can be slow. FerryBeam Plus makes them faster and lets you send larger files.'**
+  String get plusIntro;
+
+  /// No description provided for @plusActiveUntil.
+  ///
+  /// In en, this message translates to:
+  /// **'Active until {date}'**
+  String plusActiveUntil(String date);
+
+  /// No description provided for @plusCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Activation code'**
+  String get plusCode;
+
+  /// No description provided for @plusAddCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter another code to extend the time.'**
+  String get plusAddCode;
+
+  /// No description provided for @plusActivate.
+  ///
+  /// In en, this message translates to:
+  /// **'Activate'**
+  String get plusActivate;
+
+  /// No description provided for @plusCodeInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'This code isn’t valid. It may be mistyped, expired or already used.'**
+  String get plusCodeInvalid;
+
+  /// No description provided for @plusCodeFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The code couldn’t be checked. Check your internet connection and try again in a moment.'**
+  String get plusCodeFailed;
+
+  /// No description provided for @plusActivated.
+  ///
+  /// In en, this message translates to:
+  /// **'FerryBeam Plus is on. Your other devices get it automatically.'**
+  String get plusActivated;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

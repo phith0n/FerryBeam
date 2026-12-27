@@ -504,6 +504,11 @@ impl Inner {
     /// on disk.
     pub(crate) fn handle_removed_self(self: &Arc<Self>) {
         info!("this device was removed from its group; it is on its own now");
+        // The server hears it with the next registration, in case no device
+        // of the group reported the removal.
+        if let Err(e) = self.store.set_setting(server_link::LEFT_KEY, Some("1")) {
+            warn!("the note about being removed could not be saved: {e}");
+        }
         xfer::stop_all_downloads(self);
         // Former members that are connected are shown the record that says
         // so, and their sessions end.
@@ -789,6 +794,7 @@ impl Node {
             ble: Default::default(),
             data_lock: Mutex::new(Some(data_lock)),
         });
+        server_link::load_plan(&inner);
         if server_link::active(&inner) {
             // The official relay refuses devices the server does not know,
             // so try to register first; never wait long for it.
@@ -1103,6 +1109,8 @@ impl Node {
             return Ok(());
         }
         let (record, outcome) = inner.store.leave(&inner.secret, hlc::wall_ms())?;
+        // The server hears it with the next registration.
+        inner.store.set_setting(server_link::LEFT_KEY, Some("1"))?;
         // Over the live sessions: each sends the roster again, which is
         // this record now, and ends.
         let gen = {

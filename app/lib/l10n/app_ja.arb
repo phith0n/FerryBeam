@@ -452,5 +452,13 @@
   "updateBannerRequired": "送信を続けるには、FerryBeam {version} にアップデートしてください。",
   "updateRequiredNotice": "このバージョンの FerryBeam では送信できなくなりました。送信を続けるには、アップデートしてください。",
   "updateNotes": "更新内容",
-  "updateNotesTitle": "{version} の更新内容"
+  "updateNotesTitle": "{version} の更新内容",
+  "plusIntro": "デバイスが別々のネットワーク上にあると、転送に時間がかかることがあります。FerryBeam Plus では、こうした転送が速くなり、より大きなファイルも送れます。",
+  "plusActiveUntil": "{date} まで有効",
+  "plusCode": "アクティベーションコード",
+  "plusAddCode": "別のコードを入力すると、期間を延長できます。",
+  "plusActivate": "有効にする",
+  "plusCodeInvalid": "このコードは使用できません。入力ミス、期限切れ、または使用済みの可能性があります。",
+  "plusCodeFailed": "コードを確認できませんでした。インターネット接続を確認して、しばらくしてからもう一度お試しください。",
+  "plusActivated": "FerryBeam Plus が有効になりました。ほかのデバイスでも自動的に有効になります。"
 }

@@ -178,6 +178,10 @@ pub struct DeviceRecord {
     pub push: Option<PushTarget>,
     /// Senders allowed to deliver to / wake this device (deduplicated).
     pub allow: Vec<DeviceId>,
+    /// Devices it reports as removed from its group (not stored).
+    pub removed: Vec<DeviceId>,
+    /// It reports that it left its group (not stored).
+    pub left: bool,
 }
 
 /// Result of [`Db::upsert_device`].
@@ -383,7 +387,7 @@ impl Db {
                 }
             }
             // Who belongs with whom may have changed.
-            crate::plan::settle(&tx, &record.id, now_ms)?;
+            crate::plan::settle(&tx, &record.id, &record.removed, record.left, now_ms)?;
             tx.commit()?;
             Ok(if exists {
                 UpsertOutcome::Updated
@@ -750,6 +754,8 @@ mod tests {
                 topic: None,
             }),
             allow: allow.iter().map(|n| id(*n)).collect(),
+            removed: Vec::new(),
+            left: false,
         }
     }
 

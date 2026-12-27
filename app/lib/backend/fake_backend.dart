@@ -727,6 +727,36 @@ class FakeBackend implements FerryBeamBackend {
     }
   }
 
+  /// What [plan] returns; [simulatePlan] also reports the change.
+  Plan? currentPlan;
+
+  void simulatePlan(Plan? plan) {
+    currentPlan = plan;
+    _events.add(const PlanChanged());
+  }
+
+  /// When set, [redeemCode] fails with this error code (tests).
+  String? redeemError;
+
+  @override
+  Future<Plan?> plan() async => currentPlan;
+
+  /// Any code adds a year.
+  @override
+  Future<Plan> redeemCode(String code) async {
+    if (redeemError case final error?) {
+      throw BackendException(error, 'simulated');
+    }
+    final next = Plan(
+      expiresAt: (currentPlan?.expiresAt ?? _clock()).add(
+        const Duration(days: 365),
+      ),
+      relayFileCap: 2 << 30,
+    );
+    simulatePlan(next);
+    return next;
+  }
+
   @override
   Future<void> setPushToken({
     required String provider,
@@ -1296,7 +1326,10 @@ class FakeBackend implements FerryBeamBackend {
         // (`offline`) or that the file is too large for (a shared relay).
         final slow = _settings.slowFiles;
         final cap = switch (_settings.relayMode) {
-          RelayMode.official => relayFileLimit.maxBytes(ServerMode.official),
+          RelayMode.official => relayFileLimit.maxBytes(
+            ServerMode.official,
+            plan: currentPlan,
+          ),
           RelayMode.irohPublic => relayFileLimit.maxBytes(
             ServerMode.irohPublic,
           ),

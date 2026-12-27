@@ -205,6 +205,29 @@ Confirmed in the code; each is a small change unless noted.
   replies meant for the system's resolver; a second discovery stack next to the present one works but is not
   worth its cost for this alone
 
+### FerryBeam Plus
+
+Plans that cover a group of devices, started with an activation code or an operator grant, are built: the
+server decides who is covered, the official relay reads from covered devices at a higher rate (a patched
+`iroh-relay`), and a plan can raise the cap on files over the official relay
+([server-api.md](docs/reference/server-api.md), [deployment.md](docs/operations/deployment.md)). Not deployed yet.
+
+- [ ] Deploy: build the patched relay image on the host, set the plan's relay rate, burst and file cap and the
+  relay's connection lifetime in `.env`, back up the database from then on
+- [ ] After deploying, on real devices: redeem a code, send a large file through the relay before and after and
+  compare the speed; keep a relay transfer running across several connection renewals; pair a device made with a
+  released version and send through the relay both ways
+- [ ] The Plus page has not been seen running in the app or the web version (only in widget tests and against a
+  fake); look at it in every language once
+- [ ] iPhone shows no field for activation codes (App Store rules on unlocking features with one's own codes,
+  not checked against the current text); a Google Play build needs the same look
+- [ ] Payments: App Store and Google Play purchases, a web checkout for the other platforms, a subscription
+  platform that keeps their state, recovery of a plan by e-mail after every device is lost
+- [ ] A way to disable an activation code; a device can redeem a multi-use code again after its plan was revoked
+- [ ] Seen once each in tests with the patched relay, not understood: a relay transfer that stalled for 8 s when
+  its sender dropped from the plan's rate to the normal one at a connection renewal, and a relay connection that
+  ended 16 s after one
+
 ### Platform deadlines
 
 - [ ] App Store builds must use the iOS 27 SDK from April 2027
@@ -233,5 +256,4 @@ Confirmed in the code; each is a small change unless noted.
 - [ ] Faster nearby transfer when two devices share no network. A Wi-Fi link between an Android phone and a Windows PC is built and works on devices (draft phith0n/FerryBeam#39: the PC starts a temporary Wi-Fi network, the phone joins it next to its own Wi-Fi, 42–53 MB/s) but is **paused**: on Windows 11 26H2 any Wi-Fi Direct network an app hosts leaves multicast group memberships without an owner on the virtual adapter, and programs that use the default interface for mDNS, LLMNR or SSDP then fail until the PC restarts. We cannot prevent that, and our own LAN discovery is one of those programs (see Bugs). Pick it up when Windows no longer does this or our discovery names its interfaces; the side effect on other programs stays a decision. Not built: two Android phones, Apple devices among themselves (Network.framework peer-to-peer), an iPhone with an Android phone (Wi-Fi Aware); Bluetooth between Apple devices runs at about 16–17 KB/s
 - [ ] iOS: keep transfers running in the background beyond the ~30 s the system allows
 - [ ] iPad support
-- [ ] Paid subscription that lifts the free relay's speed and file-size limits; the server's registration response would then supply the relay address and limits instead of build-time constants
 - [ ] Device attestation or accounts so only real FerryBeam installs can register with the server and use the relay

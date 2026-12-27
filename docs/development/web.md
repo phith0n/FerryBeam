@@ -89,6 +89,7 @@ this order; every row has one default, and a person who never opens the page get
 | Group | Row | Kept by |
 |---|---|---|
 | This device | Device name: opens the rename dialog (also reachable from the device's page on Devices) | the core (`rename`) |
+| FerryBeam Plus | Until when a plan covers this device; the field for an activation code | the core (`plan`, `redeem_code`) |
 | Files | Download automatically: a switch | the core (`auto_download_limit`) |
 | Storage | Space used, file count, space left in the browser; clear files older than 30 days; clear files already saved | the core (`storage_usage`, `cleanup`) |
 | Messages | Press Enter to send: shown only where a hardware keyboard is the norm (`(any-pointer: fine)`) | this browser |
@@ -97,10 +98,10 @@ this order; every row has one default, and a person who never opens the page get
 | (last, set apart) | Reset this device | the core (`leave_circle`, then `reset`) |
 
 - **Download automatically.** Every transfer of a browser is on the shared relay, where files above the slow-link
-  limit (`slow_files`, 10 MiB) wait for the user and files above 100 MiB cannot come at all
+  limit (`slow_files`, 10 MiB) wait for the user and files above 100 MiB, or the plan's limit, cannot come at all
   ([file-transfer.md](../architecture/file-transfer.md#in-a-browser)). A larger automatic limit therefore changes
   nothing, and the row is a switch: on sets the core's browser default (20 MiB), off sets `0`. The row says up to
-  which size files come by themselves: the smallest of the limit, `slow_files` and 100 MiB.
+  which size files come by themselves: the smallest of the limit, `slow_files` and that cap.
 - **Storage.** Each clean-up first runs `cleanup(rule, dry_run = true)`: with nothing to clear the page says so;
   otherwise it asks, naming the space it frees, and only then deletes. The numbers are read again each time the page
   opens and after a clean-up. The space left is what the browser grants the site.

@@ -50,6 +50,8 @@
 //!         platform: Platform::Cli,
 //!         push: None,
 //!         allow: vec![],
+//!         removed: vec![],
+//!         left: false,
 //!     })
 //!     .await?;
 //! let page = client.fetch_mailbox(None).await?;

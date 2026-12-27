@@ -317,6 +317,7 @@ class AppController extends ChangeNotifier {
     self = await backend.device();
     circle = await backend.circle();
     settings = await backend.settings();
+    _plan = await backend.plan();
     loadPrefs(config.dataDir);
     for (final u in await backend.uploads()) {
       uploads[u.uploadId] = u;
@@ -567,6 +568,8 @@ class AppController extends ChangeNotifier {
         _notify();
       case CircleChanged():
         unawaited(_reloadCircle());
+      case PlanChanged():
+        unawaited(_reloadPlan());
       case PairingRequested(:final request):
         if (pairingRequests.any((r) => r.requestId == request.requestId)) {
           return;
@@ -1219,11 +1222,37 @@ class AppController extends ChangeNotifier {
     );
   }
 
+  Plan? _plan;
+
+  /// The plan that covers this device now; null without one and once it has
+  /// ended.
+  Plan? get plan {
+    final p = _plan;
+    return p != null && p.expiresAt.isAfter(DateTime.now()) ? p : null;
+  }
+
+  Future<void> _reloadPlan() async {
+    try {
+      _plan = await backend.plan();
+    } catch (_) {
+      return; // the node is shutting down
+    }
+    _notify();
+  }
+
+  /// Applies an activation code (see [FerryBeamBackend.redeemCode]).
+  Future<void> redeemCode(String code) async {
+    _plan = await backend.redeemCode(code);
+    _notify();
+  }
+
   /// Largest file that may use the relay in use at all, or null for no cap
   /// (a shared relay has one, see `backend/relay_limits.dart`).
   int? get relayCapBytes {
     final view = connection;
-    return view == null ? null : relayFileLimit.maxBytes(view.server);
+    return view == null
+        ? null
+        : relayFileLimit.maxBytes(view.server, plan: plan);
   }
 
   /// Bytes per second last seen on a download over each slow line; used to
@@ -1331,6 +1360,8 @@ class AppController extends ChangeNotifier {
     relayDown = false;
     _notify();
     await backend.setSettings(next);
+    // The plan belongs to the server in use.
+    await _reloadPlan();
   }
 
   // ------------------------------------------------------------- storage

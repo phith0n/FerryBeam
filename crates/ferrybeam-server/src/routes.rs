@@ -33,6 +33,9 @@ use crate::{
     state::AppState,
 };
 
+/// Most devices one registration may report as removed.
+const MAX_REMOVED_ENTRIES: usize = 512;
+
 fn parse_json<T: DeserializeOwned>(body: &Bytes) -> Result<T, ApiError> {
     serde_json::from_slice(body)
         .map_err(|e| ApiError::bad_request(format!("invalid JSON body: {e}")))
@@ -130,6 +133,11 @@ pub async fn put_device(
         )));
     }
 
+    if request.removed.len() > MAX_REMOVED_ENTRIES {
+        return Err(ApiError::bad_request(format!(
+            "removed may contain at most {MAX_REMOVED_ENTRIES} devices"
+        )));
+    }
     let record = DeviceRecord {
         id: device,
         platform: request.platform.as_str().to_string(),
@@ -139,6 +147,8 @@ pub async fn put_device(
             topic: p.topic.filter(|_| p.provider.is_apns()),
         }),
         allow,
+        removed: request.removed,
+        left: request.left,
     };
     let outcome = state
         .db
@@ -293,16 +303,13 @@ pub async fn get_mailbox(
     RawQuery(query): RawQuery,
 ) -> Result<Json<MailboxPage>, ApiError> {
     let limit = parse_limit(&state, query.as_deref())?;
+    let now_ms = state.clock.now_ms();
     let (messages, more) = state
         .db
-        .read_mailbox(
-            device,
-            limit,
-            state.clock.now_ms(),
-            state.config.mailbox_ttl_ms(),
-        )
+        .read_mailbox(device, limit, now_ms, state.config.mailbox_ttl_ms())
         .await?
         .ok_or_else(|| ApiError::not_found("device is not registered"))?;
+    let plan = state.db.plan_expiry(device, now_ms).await?;
     Ok(Json(MailboxPage {
         messages: messages
             .into_iter()
@@ -314,6 +321,7 @@ pub async fn get_mailbox(
             })
             .collect(),
         more,
+        plan_expires_at_ms: Some(plan.unwrap_or(0)),
     }))
 }
 

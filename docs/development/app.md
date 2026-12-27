@@ -88,6 +88,7 @@ There is no state management library. Three layers:
      everything. New incoming items produce one `IncomingNotice` per conversation.
    - `TransferProgress`, `UploadProgress`, `SendPreparing`: update the item or progress in place.
    - `PeerStateChanged`, `CircleChanged`: update the members / re-read the circle.
+   - `PlanChanged`: re-read the plan.
    - `PairingRequested`, `Paired`, `TicketSpent`, `RelayConfirmNeeded`, `StorageWarning`, `BackendError`: notices
      or re-reads.
    It exposes a `notices` stream; `AppShell` decides whether a notice becomes a dialog, a snackbar or a system
@@ -636,8 +637,9 @@ FerryBeam is for people who know nothing about networks. Every rule below follow
   slow": ask above 1–100 MB, default 10 MB, don't ask, or always wait for a faster connection, with the shared
   relays' size cap stated in plain words), **Storage**, **Messages** (computers: "Press Enter to send" and "Notify
   about new messages"; computers and Android: "Show content in notifications"; the group is hidden on iPhone),
-  **Appearance** (theme and language, each "Follow system" by default, applied at once), the **Advanced settings**
-  row, and **About** (version and licences). A choice from a few fixed answers is a menu button on computers and
+  **Appearance** (theme and language, each "Follow system" by default, applied at once), the **FerryBeam Plus**
+  row (official servers only; on iPhone only while a plan is active), the **Advanced settings** row, and
+  **About** (version and licences). A choice from a few fixed answers is a menu button on computers and
   Android and a row that opens a checkmark list on iPhone (`ChoiceSetting` in `settings_page.dart`).
 - **Reset this device** (Advanced settings), after a confirmation that says what goes (history, settings, received
   files; files saved elsewhere stay): the settings pages close, the device leaves the user's other devices

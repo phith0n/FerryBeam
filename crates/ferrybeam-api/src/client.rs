@@ -36,6 +36,8 @@
 //!         platform: Platform::Android,
 //!         push: Some(PushRegistration::fcm("fcm-registration-token")),
 //!         allow: vec![peer],
+//!         removed: vec![],
+//!         left: false,
 //!     })
 //!     .await?;
 //!

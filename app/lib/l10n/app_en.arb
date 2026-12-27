@@ -533,5 +533,14 @@
   "updateRequiredNotice": "This version of FerryBeam can no longer send. Update to keep sending.",
   "updateNotes": "What’s new",
   "updateNotesTitle": "What’s new in {version}",
-  "@updateNotesTitle": {"placeholders": {"version": {"type": "String"}}}
+  "@updateNotesTitle": {"placeholders": {"version": {"type": "String"}}},
+  "plusIntro": "When your devices are on different networks, transfers can be slow. FerryBeam Plus makes them faster and lets you send larger files.",
+  "plusActiveUntil": "Active until {date}",
+  "@plusActiveUntil": {"placeholders": {"date": {"type": "String"}}},
+  "plusCode": "Activation code",
+  "plusAddCode": "Enter another code to extend the time.",
+  "plusActivate": "Activate",
+  "plusCodeInvalid": "This code isn’t valid. It may be mistyped, expired or already used.",
+  "plusCodeFailed": "The code couldn’t be checked. Check your internet connection and try again in a moment.",
+  "plusActivated": "FerryBeam Plus is on. Your other devices get it automatically."
 }

@@ -79,6 +79,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FbPairingRequest dco_decode_box_autoadd_fb_pairing_request(dynamic raw);
 
   @protected
+  FbPlan dco_decode_box_autoadd_fb_plan(dynamic raw);
+
+  @protected
   FbScope dco_decode_box_autoadd_fb_scope(dynamic raw);
 
   @protected
@@ -143,6 +146,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FbPairingRequest dco_decode_fb_pairing_request(dynamic raw);
+
+  @protected
+  FbPlan dco_decode_fb_plan(dynamic raw);
 
   @protected
   FbRecipient dco_decode_fb_recipient(dynamic raw);
@@ -227,6 +233,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FbItemId? dco_decode_opt_box_autoadd_fb_item_id(dynamic raw);
+
+  @protected
+  FbPlan? dco_decode_opt_box_autoadd_fb_plan(dynamic raw);
 
   @protected
   FbUpdate? dco_decode_opt_box_autoadd_fb_update(dynamic raw);
@@ -316,6 +325,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  FbPlan sse_decode_box_autoadd_fb_plan(SseDeserializer deserializer);
+
+  @protected
   FbScope sse_decode_box_autoadd_fb_scope(SseDeserializer deserializer);
 
   @protected
@@ -382,6 +394,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FbPairingRequest sse_decode_fb_pairing_request(SseDeserializer deserializer);
+
+  @protected
+  FbPlan sse_decode_fb_plan(SseDeserializer deserializer);
 
   @protected
   FbRecipient sse_decode_fb_recipient(SseDeserializer deserializer);
@@ -472,6 +487,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FbItemId? sse_decode_opt_box_autoadd_fb_item_id(SseDeserializer deserializer);
+
+  @protected
+  FbPlan? sse_decode_opt_box_autoadd_fb_plan(SseDeserializer deserializer);
 
   @protected
   FbUpdate? sse_decode_opt_box_autoadd_fb_update(SseDeserializer deserializer);
@@ -578,6 +596,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_fb_plan(FbPlan self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_fb_scope(FbScope self, SseSerializer serializer);
 
   @protected
@@ -666,6 +687,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     FbPairingRequest self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_fb_plan(FbPlan self, SseSerializer serializer);
 
   @protected
   void sse_encode_fb_recipient(FbRecipient self, SseSerializer serializer);
@@ -787,6 +811,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_fb_item_id(
     FbItemId? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_fb_plan(
+    FbPlan? self,
     SseSerializer serializer,
   );
 

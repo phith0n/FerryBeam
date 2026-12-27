@@ -45,6 +45,10 @@ services:
       # Web pages that may call the API from a browser (CORS), TOML array.
       FERRYBEAM__SERVER__CORS_ALLOWED_ORIGINS: '${CORS_ALLOWED_ORIGINS:-["https://web.ferrybeam.com"]}'
       FERRYBEAM__LIMITS__MAX_DEVICES: ${MAX_DEVICES:-500}
+      # What a plan gives the devices it covers; 0 = nothing special.
+      FERRYBEAM__PLAN__RELAY_RX_BYTES_PER_SECOND: ${PLAN_RELAY_RATE_BYTES_PER_SECOND:-0}
+      FERRYBEAM__PLAN__RELAY_RX_BURST_BYTES: ${PLAN_RELAY_BURST_BYTES:-0}
+      FERRYBEAM__PLAN__RELAY_FILE_CAP_BYTES: ${PLAN_RELAY_FILE_CAP_BYTES:-0}
       FERRYBEAM__LOG__LEVEL: ${SERVER_LOG_LEVEL:-info}
       FERRYBEAM__LOG__FORMAT: ${SERVER_LOG_FORMAT:-text}
       # Add further FERRYBEAM__<SECTION>__<KEY> overrides here, or mount a
@@ -71,8 +75,11 @@ services:
     # Health check comes from the image (ferrybeam-server --healthcheck).
 
   relay:
-    # Pinned: configuration keys were checked against iroh-relay 1.7.0.
-    image: n0computer/iroh-relay:v1.7.0
+    # iroh-relay 1.7.0 with per-client limits, see relay/Dockerfile.
+    # Pinned: configuration keys were checked against this version.
+    build:
+      context: ./relay
+    image: ferrybeam-relay:local
     restart: unless-stopped
     # entrypoint.sh renders relay/iroh-relay.toml.template, rejects unknown
     # keys, test-loads it with the real binary, then runs
@@ -86,6 +93,8 @@ services:
       RELAY_RATE_BYTES_PER_SECOND: ${RELAY_RATE_BYTES_PER_SECOND:-131072}
       RELAY_RATE_BURST_BYTES: ${RELAY_RATE_BURST_BYTES:-262144}
       IROH_RELAY_HTTP_BEARER_TOKEN: ${RELAY_AUTH_TOKEN:?set RELAY_AUTH_TOKEN in .env}
+      # Seconds after which a client has to connect again; empty or 0 = never.
+      FB_RELAY_MAX_CONNECTION_SECS: ${RELAY_MAX_CONNECTION_SECS-900}
       # Never raise iroh_relay to debug in production: its start-up debug
       # dump prints the callback token (IROH_RELAY_HTTP_BEARER_TOKEN).
       RUST_LOG: ${RELAY_LOG:-info}

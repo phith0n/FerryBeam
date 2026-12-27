@@ -68,6 +68,10 @@ String formatDay(L10n l, DateTime day, DateTime now, String locale) {
   return DateFormat.yMMMEd(_dates(locale)).format(day);
 }
 
+/// A full date: "Dec 27, 2026".
+String formatDate(DateTime day, String locale) =>
+    DateFormat.yMMMd(_dates(locale)).format(day);
+
 /// When the newest message of a conversation was sent, as a list shows it:
 /// the time today, "Yesterday", or the date.
 String formatListTime(L10n l, DateTime time, DateTime now, String locale) {

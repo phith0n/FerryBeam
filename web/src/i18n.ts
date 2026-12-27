@@ -119,10 +119,10 @@ const en = {
   fileWaitingConfirm: 'This file is large, so it waits until you select Download now.', // web
   fileSlowEta: (eta: string) => `Time left: ${eta}. The FerryBeam app is faster.`, // web
   fileSlowLong: 'This may take a long time. The FerryBeam app is faster.', // web
-  fileTooLargeForWeb:
-    'This file is too large for the web version (over 100 MB). Download it in the FerryBeam app on another device.', // web
-  sendTooLargeForWeb: (names: string) =>
-    `Files over 100 MB can’t be sent from the web version: ${names}. Use the FerryBeam app for large files.`, // web
+  fileTooLargeForWeb: (limit: string) =>
+    `This file is too large for the web version (over ${limit}). Download it in the FerryBeam app on another device.`, // web
+  sendTooLargeForWeb: (limit: string, names: string) =>
+    `Files over ${limit} can’t be sent from the web version: ${names}. Use the FerryBeam app for large files.`, // web
   // The eta* strings are complete phrases: callers put no "about" in front.
   etaUnderMinute: 'less than a minute',
   etaMinutes: (n: number) => (n === 1 ? 'about 1 minute' : `about ${n} minutes`),
@@ -196,6 +196,13 @@ const en = {
 
   navSettings: 'Settings',
   settingsDeviceName: 'Device name', // web
+  plusIntro: 'FerryBeam Plus makes transfers in the web version faster and allows larger files. It covers all your devices.', // web
+  plusActiveUntil: (date: string) => `Active until ${date}`,
+  plusCode: 'Activation code',
+  plusAddCode: 'Enter another code to extend the time.',
+  plusActivate: 'Activate',
+  plusActivated: 'FerryBeam Plus is on. Your other devices get it automatically.',
+  plusCodeFailed: 'The code couldn’t be checked. Check your internet connection and try again in a moment.',
   settingsFiles: 'Files', // web
   settingsAutoDownload: 'Download automatically',
   // web: a browser downloads larger files only after the user agrees, whatever the limit
@@ -282,6 +289,7 @@ const en = {
     'The other device sent data this device can’t read. The two devices may be running different versions of FerryBeam. Update both to the latest version.',
   errCrypto: 'A received item couldn’t be verified and was ignored.',
   errUnsupported: 'This feature isn’t available yet.',
+  plusCodeInvalid: 'This code isn’t valid. It may be mistyped, expired or already used.',
   errShutdown: 'FerryBeam is shutting down.',
   errRemoved: 'This device is no longer paired with your other devices. Add it again to keep using it.',
   errNoSource:
@@ -407,8 +415,8 @@ const zh: Strings = {
   fileWaitingConfirm: '文件较大，选择“立即下载”后开始。',
   fileSlowEta: (eta) => `预计还需${eta}。FerryBeam 应用传输更快。`,
   fileSlowLong: '可能需要较长时间。FerryBeam 应用传输更快。',
-  fileTooLargeForWeb: '此文件超过 100 MB，网页版无法传输。请在另一台设备上的 FerryBeam 应用中下载。',
-  sendTooLargeForWeb: (names) => `网页版无法发送超过 100 MB 的文件：${names}。大文件请使用 FerryBeam 应用发送。`,
+  fileTooLargeForWeb: (limit) => `此文件超过 ${limit}，网页版无法传输。请在另一台设备上的 FerryBeam 应用中下载。`,
+  sendTooLargeForWeb: (limit, names) => `网页版无法发送超过 ${limit} 的文件：${names}。大文件请使用 FerryBeam 应用发送。`,
   etaUnderMinute: '不到 1 分钟',
   etaMinutes: (n) => `${n} 分钟`,
   etaHours: (n) => `${n} 小时`,
@@ -478,6 +486,13 @@ const zh: Strings = {
 
   navSettings: '设置',
   settingsDeviceName: '设备名称',
+  plusIntro: '开通 FerryBeam Plus 后，网页版传输更快，也能传输更大的文件。对你的所有设备生效。',
+  plusActiveUntil: (date) => `有效期至 ${date}`,
+  plusCode: '激活码',
+  plusAddCode: '输入新的激活码可延长有效期。',
+  plusActivate: '激活',
+  plusActivated: 'FerryBeam Plus 已开启，你的其他设备会自动生效。',
+  plusCodeFailed: '暂时无法验证激活码。请检查网络，稍后重试。',
   settingsFiles: '文件',
   settingsAutoDownload: '自动下载',
   settingsAutoDownloadOn: (size) => `不超过 ${size} 的文件收到后自动下载，更大的文件在你选择后下载。`,
@@ -552,6 +567,7 @@ const zh: Strings = {
   errProtocol: '无法识别另一台设备发来的数据，两台设备的 FerryBeam 版本可能不同。请将两台设备都更新到最新版本。',
   errCrypto: '收到的一项内容无法通过验证，已忽略。',
   errUnsupported: '此功能暂不可用。',
+  plusCodeInvalid: '激活码无效。可能输入有误、已过期或已被使用。',
   errShutdown: 'FerryBeam 正在关闭。',
   errRemoved: '此设备已不再与你的其他设备配对。重新添加即可继续使用。',
   errNoSource: '目前没有设备可以提供此文件。发送此文件的设备上线后将自动继续。',
@@ -673,8 +689,8 @@ const zhHant: Strings = {
   fileWaitingConfirm: '檔案較大，選擇「立即下載」後開始。',
   fileSlowEta: (eta) => `預計還需${eta}。FerryBeam 應用程式傳輸更快。`,
   fileSlowLong: '可能需要較長時間。FerryBeam 應用程式傳輸更快。',
-  fileTooLargeForWeb: '此檔案超過 100 MB，網頁版無法傳輸。請在另一台裝置上的 FerryBeam 應用程式中下載。',
-  sendTooLargeForWeb: (names) => `網頁版無法傳送超過 100 MB 的檔案：${names}。大型檔案請使用 FerryBeam 應用程式傳送。`,
+  fileTooLargeForWeb: (limit) => `此檔案超過 ${limit}，網頁版無法傳輸。請在另一台裝置上的 FerryBeam 應用程式中下載。`,
+  sendTooLargeForWeb: (limit, names) => `網頁版無法傳送超過 ${limit} 的檔案：${names}。大型檔案請使用 FerryBeam 應用程式傳送。`,
   etaUnderMinute: '不到 1 分鐘',
   etaMinutes: (n) => `${n} 分鐘`,
   etaHours: (n) => `${n} 小時`,
@@ -744,6 +760,13 @@ const zhHant: Strings = {
 
   navSettings: '設定',
   settingsDeviceName: '裝置名稱',
+  plusIntro: '開通 FerryBeam Plus 後，網頁版傳輸更快，也能傳輸更大的檔案。對你的所有裝置生效。',
+  plusActiveUntil: (date) => `有效期限至 ${date}`,
+  plusCode: '啟用碼',
+  plusAddCode: '輸入新的啟用碼可延長有效期限。',
+  plusActivate: '啟用',
+  plusActivated: 'FerryBeam Plus 已開啟，你的其他裝置會自動生效。',
+  plusCodeFailed: '暫時無法驗證啟用碼。請檢查網路，稍後重試。',
   settingsFiles: '檔案',
   settingsAutoDownload: '自動下載',
   settingsAutoDownloadOn: (size) => `不超過 ${size} 的檔案收到後自動下載，更大的檔案在你選擇後下載。`,
@@ -818,6 +841,7 @@ const zhHant: Strings = {
   errProtocol: '無法識別另一台裝置傳來的資料，兩台裝置的 FerryBeam 版本可能不同。請將兩台裝置都更新到最新版本。',
   errCrypto: '收到的一項內容無法通過驗證，已忽略。',
   errUnsupported: '此功能暫時無法使用。',
+  plusCodeInvalid: '啟用碼無效。可能輸入有誤、已過期或已被使用。',
   errShutdown: 'FerryBeam 正在關閉。',
   errRemoved: '此裝置已不再與你的其他裝置配對。重新加入即可繼續使用。',
   errNoSource: '目前沒有裝置可以提供此檔案。傳送此檔案的裝置上線後將自動繼續。',
@@ -936,10 +960,10 @@ const ja: Strings = {
   fileWaitingConfirm: 'このファイルはサイズが大きいため、「今すぐダウンロード」を選択するまで待機します。',
   fileSlowEta: (eta) => `残り時間の目安：${eta}。FerryBeam アプリのほうが高速です。`,
   fileSlowLong: '時間がかかる場合があります。FerryBeam アプリのほうが高速です。',
-  fileTooLargeForWeb:
-    'このファイルは Web 版で扱える上限（100 MB）を超えています。ほかのデバイスの FerryBeam アプリでダウンロードしてください。',
-  sendTooLargeForWeb: (names) =>
-    `100 MB を超えるファイルは Web 版から送信できません：${names}。大きなファイルには FerryBeam アプリをご利用ください。`,
+  fileTooLargeForWeb: (limit) =>
+    `このファイルは Web 版で扱える上限（${limit}）を超えています。ほかのデバイスの FerryBeam アプリでダウンロードしてください。`,
+  sendTooLargeForWeb: (limit, names) =>
+    `${limit} を超えるファイルは Web 版から送信できません：${names}。大きなファイルには FerryBeam アプリをご利用ください。`,
   etaUnderMinute: '1 分未満',
   etaMinutes: (n) => `約 ${n} 分`,
   etaHours: (n) => `約 ${n} 時間`,
@@ -1011,6 +1035,13 @@ const ja: Strings = {
 
   navSettings: '設定',
   settingsDeviceName: 'デバイス名',
+  plusIntro: 'FerryBeam Plus を有効にすると、Web 版での転送が速くなり、より大きなファイルも送受信できます。すべてのデバイスが対象です。',
+  plusActiveUntil: (date) => `${date} まで有効`,
+  plusCode: 'アクティベーションコード',
+  plusAddCode: '別のコードを入力すると、期間を延長できます。',
+  plusActivate: '有効にする',
+  plusActivated: 'FerryBeam Plus が有効になりました。ほかのデバイスでも自動的に有効になります。',
+  plusCodeFailed: 'コードを確認できませんでした。インターネット接続を確認して、しばらくしてからもう一度お試しください。',
   settingsFiles: 'ファイル',
   settingsAutoDownload: '自動ダウンロード',
   settingsAutoDownloadOn: (size) =>
@@ -1088,6 +1119,7 @@ const ja: Strings = {
   errProtocol: 'もう一方のデバイスから届いたデータを、このデバイスで読み取れませんでした。2 台のデバイスで FerryBeam のバージョンが異なる可能性があります。両方を最新バージョンにアップデートしてください。',
   errCrypto: '受信した項目を検証できなかったため、無視しました。',
   errUnsupported: 'この機能はまだ利用できません。',
+  plusCodeInvalid: 'このコードは使用できません。入力ミス、期限切れ、または使用済みの可能性があります。',
   errShutdown: 'FerryBeam を終了しています。',
   errRemoved: 'このデバイスは、ほかのデバイスとのペアリングが解除されています。引き続き使うには、もう一度追加してください。',
   errNoSource:
@@ -1199,6 +1231,7 @@ export function localizedError(code: string): string | null {
     protocol: t.errProtocol,
     crypto: t.errCrypto,
     unsupported: t.errUnsupported,
+    invalid_code: t.plusCodeInvalid,
     shutdown: t.errShutdown,
     removed_from_circle: t.errRemoved,
     no_source: t.errNoSource,

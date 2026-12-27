@@ -24,6 +24,7 @@ import {
   type Member,
   type NodeEvent,
   type PairingRequestInfo,
+  type Plan,
   type Platform,
   type Recipient,
   type Scope,
@@ -48,6 +49,9 @@ export const FAKE_RELAY_RATE = 128 * KiB;
 const SLOW_ASK_ABOVE = 10 * MiB;
 /** `Tuning::shared_relay_file_cap`. */
 const RELAY_CAP = 100 * MiB;
+/** What a code redeemed here gives. */
+const PLAN_DAYS = 30;
+const PLAN_RELAY_CAP = 1024 * MiB;
 /** Phones' (and the web device's) automatic download limit. */
 const AUTO_DOWNLOAD = 20 * MiB;
 
@@ -77,6 +81,8 @@ export interface FakeControls {
   /** FerryBeam's servers out of reach (false) or back (true): `relayConnected()` follows, devices drop and return. */
   setServiceReachable(reachable: boolean): void;
   serviceReachable(): boolean;
+  /** The server reports this plan from now on (another device redeemed a code), or none. */
+  setPlan(plan: Plan | null): void;
   others(): Member[];
 }
 
@@ -162,6 +168,8 @@ export class FakeBackend implements Backend {
     relay: { mode: 'official' },
     server_url: null,
   };
+
+  private planValue: Plan | null = null;
 
   constructor(options: FakeOptions = {}) {
     this.scenario = options.scenario ?? 'paired';
@@ -285,6 +293,7 @@ export class FakeBackend implements Backend {
     this.uploadsById.clear();
     this.tickets.clear();
     this.requests = [];
+    this.planValue = null;
     this.scenario = 'fresh';
   }
 
@@ -788,7 +797,7 @@ export class FakeBackend implements Backend {
       return;
     }
     item.path = peer.state;
-    if (item.size > RELAY_CAP) {
+    if (item.size > this.relayCap()) {
       // The shared relay never carries it; a browser has no other path.
       item.state = 'waiting_direct';
       this.progress(item);
@@ -855,7 +864,7 @@ export class FakeBackend implements Backend {
     this.tasks.set(id, task);
     this.stopTask(id);
     task.consent = allow;
-    if (!allow || item.size > RELAY_CAP) {
+    if (!allow || item.size > this.relayCap()) {
       item.state = 'waiting_direct';
       this.progress(item);
       return;
@@ -981,6 +990,34 @@ export class FakeBackend implements Backend {
     this.settingsValue = clone(settings);
   }
 
+  async plan(): Promise<Plan | null> {
+    return this.planValue && this.planValue.expires_at_ms > Date.now() ? clone(this.planValue) : null;
+  }
+
+  async redeemCode(code: string): Promise<Plan> {
+    this.ensureStarted();
+    if (!code.trim()) throw new BackendError('invalid_code', 'empty code');
+    await this.wait(800);
+    if (!this.reachable) throw new BackendError('network', 'servers out of reach (fake)');
+    // Codes containing this word fail, to show the error wording.
+    if (code.toLowerCase().includes('invalid')) throw new BackendError('invalid_code', 'no such code');
+    const from = Math.max(Date.now(), this.planValue?.expires_at_ms ?? 0);
+    const plan: Plan = { expires_at_ms: from + PLAN_DAYS * 86_400_000, relay_file_cap: PLAN_RELAY_CAP };
+    this.setPlan(plan);
+    return clone(plan);
+  }
+
+  private setPlan(plan: Plan | null): void {
+    this.planValue = clone(plan);
+    this.emit({ event: 'plan_changed' });
+    // Files that were over the cap may go on now.
+    for (const [id, task] of this.tasks) if (task.timer === null) this.advance(id);
+  }
+
+  private relayCap(): number {
+    return Math.max(RELAY_CAP, this.planValue?.relay_file_cap ?? 0);
+  }
+
   events(): EventStream {
     return this.hub.subscribe();
   }
@@ -988,6 +1025,7 @@ export class FakeBackend implements Backend {
   // ----------------------------------------------------------- controls
 
   readonly controls: FakeControls = {
+    setPlan: (plan) => this.setPlan(plan),
     others: () => [...this.members.values()].map((m) => ({
       id: m.id,
       name: m.name,

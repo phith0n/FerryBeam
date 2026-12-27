@@ -65,6 +65,14 @@ export function Shell(): JSX.Element {
     if (tab === 'messages') setUnseen(false);
   }, [tab]);
 
+  useEffect(() => {
+    const visibility = (): void => {
+      if (!document.hidden) void store.checkPresence();
+    };
+    document.addEventListener('visibilitychange', visibility);
+    return () => document.removeEventListener('visibilitychange', visibility);
+  }, []);
+
   // Closing the page while bytes move stops them: the browser asks first.
   useEffect(() => {
     const before = (e: BeforeUnloadEvent): void => {

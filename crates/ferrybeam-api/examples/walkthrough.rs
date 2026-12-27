@@ -108,6 +108,8 @@ async fn main() -> Result<(), ClientError> {
             platform: Platform::Windows,
             push: None,
             allow: vec![b.device_id()],
+            removed: Vec::new(),
+            left: false,
         })
         .await?;
     println!(
@@ -119,6 +121,8 @@ async fn main() -> Result<(), ClientError> {
             platform: Platform::Android,
             push: Some(PushRegistration::fcm("example-fcm-registration-token")),
             allow: vec![a.device_id()],
+            removed: Vec::new(),
+            left: false,
         })
         .await?;
     println!("  ok   PUT /v1/device (B): created={}", reg.created);
@@ -212,6 +216,17 @@ async fn main() -> Result<(), ClientError> {
         a.post_envelope(b.device_id(), vec![0u8; 16 * 1024 + 1])
             .await,
         ErrorCode::TooLarge,
+    );
+
+    expect_error(
+        "redeem a code that does not exist",
+        a.redeem_code("ABCDE-FGHJK-MNPQR").await,
+        ErrorCode::InvalidCode,
+    );
+    expect_error(
+        "redeem while unregistered",
+        stranger.redeem_code("ABCDE-FGHJK-MNPQR").await,
+        ErrorCode::NotFound,
     );
 
     // Fill B's mailbox (1 MB) with 16 KB envelopes until the server refuses.

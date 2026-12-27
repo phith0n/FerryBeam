@@ -99,8 +99,8 @@ the local network only.
   be called from async code.
 - Events are hints that something changed; they are not replayed ([section 6](#6-events)). All state can be re-read
   at any time: `device()`, `circle()`, `timeline()`, `item()`, `conversations()`, `uploads()`, `settings()`,
-  `pending_pairing_requests()`, `server_status()`, `storage_usage()`. A front end that starts late subscribes to events
-  first and then reads the state it shows.
+  `pending_pairing_requests()`, `server_status()`, `plan()`, `storage_usage()`. A front end that starts late subscribes
+  to events first and then reads the state it shows.
 - Unless stated otherwise, errors are `ferrybeam_core::Error`; `err.code()` gives the stable [`ErrorCode`](#7-errors).
   The per-method error lists below name the specific codes; any method can also fail with `storage` or `io`, and with
   `shutdown` after the node was stopped.
@@ -193,7 +193,7 @@ services.
 | Field | Default | Meaning |
 |---|---|---|
 | `default_slow_file_limit` | 10 MiB | The `SlowFiles::AskAbove` limit until the user changes the setting. |
-| `shared_relay_file_cap` | `Some(100 MiB)` | Largest file that may travel over a shared relay (official or iroh public), whatever the user answers. `None` = no cap. A self-hosted relay and Bluetooth are not capped. |
+| `shared_relay_file_cap` | `Some(100 MiB)` | Largest file that may travel over a shared relay (official or iroh public), whatever the user answers. A [plan](#511-server-push-mailbox-and-plan) can raise it for the official relay. `None` = no cap. A self-hosted relay and Bluetooth are not capped. |
 | `ticket_ttl` | 10 min | Lifetime of a text pairing code. |
 | `qr_ticket_ttl` | 60 s | Lifetime of a QR pairing code. |
 | `pairing_response_timeout` | 120 s | How long a device waits for its user to answer a join request. |
@@ -212,6 +212,7 @@ services.
 | `server_register_timeout` | 3 s | How long `start` waits for the server registration. |
 | `server_request_timeout` | 15 s | Timeout of every other server request. |
 | `mailbox_poll_interval` | 60 s | Mailbox polling interval while running. |
+| `plan_refresh_interval` | 6 h | How often the server is asked about this device's plan while running. |
 | `server_retry_min` / `server_retry_max` | 2 s / 300 s | Backoff for failed registrations and deliveries. |
 | `wake_interval` | 120 s | Shortest time between two wake requests for the same device. |
 | `mailbox_refused_report_after` | 10 min | How long the server must keep refusing deliveries to a member before `mailbox_forbidden` is reported. |
@@ -435,6 +436,11 @@ pub struct ServerStatus {
     pub active: bool,               // configured and the policy is not Offline
     pub registered: bool,           // the server holds this device's registration, as far as the node knows
     pub pending_deliveries: u64,    // what waits for a mailbox: queued roster updates and waiting messages, per recipient
+}
+
+pub struct Plan {                       // the paid plan ("FerryBeam Plus") that covers this device's circle
+    pub expires_at_ms: u64,             // when it ends, Unix milliseconds
+    pub relay_file_cap: Option<u64>,    // largest file over the official relay; None = the built-in cap
 }
 ```
 
@@ -684,7 +690,8 @@ connected peers still answer. Safe to call any time.
 `fn check_presence(&self)` — checks now whether every connected device still answers; those that do not are reported
 `offline` within seconds instead of after QUIC's idle timeout (about 30 s). Call it when presence may have changed
 unseen, e.g. when the app returns to the foreground. This device, and a connected peer that is asked, also look whether
-a session can leave Bluetooth. Returns at once; results arrive as `peer_state` events.
+a session can leave Bluetooth. The server is also asked about the plan again (at most every few minutes). Returns at
+once; results arrive as `peer_state` and `plan_changed` events.
 
 How presence and paths are determined: [connectivity.md](../architecture/connectivity.md).
 
@@ -732,7 +739,7 @@ The core calls `command` from its own tasks, in order and without holding locks,
 synchronously from inside it. Constants in `ferrybeam_core::ble`: `BLE_SERVICE_UUID`, `BLE_RX_CHAR_UUID`,
 `BLE_TX_CHAR_UUID`, `BLE_MAX_CHUNK` (509), `BLE_MIN_CHUNK` (20).
 
-### 5.11 Server: push and mailbox
+### 5.11 Server: push, mailbox and plan
 
 The built-in server client registers the device, delivers envelopes to offline members' mailboxes, reads this device's
 mailbox and sends wake requests, all signed with the device key; the front end does not call the server itself. Its
@@ -760,6 +767,13 @@ extension). It is also the Ed25519 signing scalar: whoever has it can sign as th
 
 `fn server_status(&self) -> ServerStatus` — state of the built-in client, for a "connected to server / N pending" hint.
 
+`fn plan(&self) -> Option<Plan>` — the plan that covers this device right now, as the server in use last reported it, or
+`None`. It is remembered across restarts until it ends.
+
+`async fn redeem_code(&self, code: &str) -> Result<Plan>` — applies an activation code and returns the resulting plan.
+The plan covers the whole circle; the other devices learn it from the server by themselves. Errors: `invalid_code`,
+`unsupported` (no server in use), `network` (the server could not be reached, or too many attempts).
+
 `fn ingest_envelope(&self, envelope: &[u8]) -> Result<bool>` — decrypts an envelope addressed to this device and takes in
 the roster records and messages inside, each verified on its own. Returns whether anything was new. Duplicates, any
 order and overlap with direct connections are safe. The built-in client uses it; front ends rarely need it. Errors:
@@ -783,6 +797,7 @@ the query methods are authoritative. In JSON the variant name is the `event` fie
 |---|---|---|---|
 | `timeline_changed` | `item: Option<ItemId>` | A message arrived, was sent, deleted or retracted; a file state or a delivery state changed; an export was recorded. `item` is set when one item is concerned (delivery changes of up to 32 items come one by one), `null` for bulk changes. | `item(id)` (`None`: gone), or re-read the timeline and conversations. |
 | `circle_changed` | — | A member joined, was removed, left or changed name, platform or relay; this device was removed or left. | Re-read `circle()` and `device()`. |
+| `plan_changed` | — | What `plan()` returns changed: the server reported something else, or the plan ended. | Re-read `plan()`. |
 | `peer_state` | `device, state` | The session with a member came up, went down, or changed between direct, relay and Bluetooth. A drop from direct to a slow link is reported only after 3 s; upgrades and disconnects at once. | Update the connection indicator. |
 | `paired` | `device, name` | A pairing this device took part in completed. Emitted once on each of the two devices; other members get `circle_changed`. | "Device added"; the add-device page may close. |
 | `ticket_spent` | `kind` (`qr` / `text`) | A code shown here stopped working early: it was used (whatever the outcome) or voided after wrong secrets. Not for expiry or `void_pairing_tickets`. | Show a new code of that kind. |
@@ -826,7 +841,8 @@ reads it back. The `Display` text of `Error` is English and meant for logs only.
 | `network` | several | Cannot bind, cannot connect, connection lost. |
 | `protocol` | several | The peer sent invalid data. |
 | `crypto` | `ingest_envelope` | Decryption or signature check failed. |
-| `unsupported` | `set_push_token`, `handle_push` | No server configured. |
+| `unsupported` | `set_push_token`, `handle_push`, `redeem_code` | No server configured. |
+| `invalid_code` | `redeem_code` | The activation code is unknown, has expired or was used up. |
 | `shutdown` | any | The node was shut down. |
 | `removed_from_circle` | events only | Another member removed this device. |
 | `mailbox_full` | events only | The recipient's mailbox is full; retried later, and a direct connection delivers too. |

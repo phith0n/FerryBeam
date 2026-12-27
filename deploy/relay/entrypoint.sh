@@ -1,5 +1,5 @@
 #!/bin/sh
-# Entry point of the `relay` service (image n0computer/iroh-relay, Alpine).
+# Entry point of the `relay` service (image built from relay/Dockerfile, Alpine).
 #
 # Why this exists: iroh-relay 1.7.0 fails *open* in two ways —
 #   * if the file given to --config-path does not exist it starts with built-in
@@ -47,6 +47,9 @@ for name in RELAY_RATE_BYTES_PER_SECOND RELAY_RATE_BURST_BYTES; do
     echo "$v" | grep -Eq '^[1-9][0-9]{0,9}$' && [ "$v" -le 4294967295 ] ||
         die "$name must be an integer between 1 and 4294967295 (u32), got '$v'"
 done
+MAX_CONNECTION=${FB_RELAY_MAX_CONNECTION_SECS:-0}
+echo "$MAX_CONNECTION" | grep -Eq '^(0|[1-9][0-9]{0,9})$' ||
+    die "RELAY_MAX_CONNECTION_SECS must be a number of seconds or empty, got '$MAX_CONNECTION'"
 [ -f "$TEMPLATE" ] || die "template $TEMPLATE not found (is deploy/relay mounted at /relay?)"
 [ -x "$RELAY_BIN" ] || die "relay binary $RELAY_BIN not found"
 
@@ -153,10 +156,12 @@ rm -f "$PROBE" "$PROBE_OUT"
     echo "config=$CONFIG"
     echo "bytes_per_second=$RELAY_RATE_BYTES_PER_SECOND"
     echo "max_burst_bytes=$RELAY_RATE_BURST_BYTES"
+    echo "max_connection_secs=$MAX_CONNECTION"
     echo "access=http"
 } >"$RUN_DIR/verified"
 sha256sum "$CONFIG" >"$RUN_DIR/config.sha256"
-log "configuration verified: rate limit $RELAY_RATE_BYTES_PER_SECOND B/s (burst $RELAY_RATE_BURST_BYTES), access = HTTP callback, hostname $RELAY_HOSTNAME"
+if [ "$MAX_CONNECTION" = 0 ]; then lifetime=unlimited; else lifetime="$MAX_CONNECTION s"; fi
+log "configuration verified: rate limit $RELAY_RATE_BYTES_PER_SECOND B/s (burst $RELAY_RATE_BURST_BYTES), connection lifetime $lifetime, access = HTTP callback, hostname $RELAY_HOSTNAME"
 
 # ---- 5. start ---------------------------------------------------------------------------
 exec "$RELAY_BIN" --config-path "$CONFIG"

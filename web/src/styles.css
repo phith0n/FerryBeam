@@ -1499,6 +1499,29 @@ button.setting-row:disabled {
   padding-bottom: 8px;
 }
 
+.plus {
+  padding: 14px 16px 16px;
+}
+.plus p {
+  margin: 0;
+}
+.plus label {
+  display: block;
+  margin: 14px 0 8px;
+}
+.plus-code {
+  display: flex;
+  gap: 8px;
+}
+.plus-code .field {
+  flex: 1;
+  min-width: 0;
+}
+.plus .field-error,
+.plus .field-hint {
+  margin-top: 6px;
+}
+
 /* ------------------------------------------------------------ pairing */
 
 .pairing {

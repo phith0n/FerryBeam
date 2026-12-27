@@ -10,15 +10,16 @@ use std::time::{Duration, Instant};
 
 use ferrybeam_core::{
     ConnState, DeliveryState, DeviceId, ErrorCode, Event, FileState, ItemContent, ItemId, Node,
-    RelayChoice, RelayPolicy, Scope, SendTo, SlowFiles, TicketKind, TimelineItem, UploadState,
+    Plan, RelayChoice, RelayPolicy, Scope, SendTo, SlowFiles, TicketKind, TimelineItem,
+    UploadState,
 };
 use serde_json::{json, Value};
 use tokio::sync::Notify;
 
 use crate::cli::{parse_limit, parse_slow_files, Command};
 use crate::output::{
-    conn_label, enum_str, exit, format_item, human_size, platform_str, recipients_human,
-    short_item, state_label, CliError, Output, ShortItem,
+    conn_label, enum_str, exit, format_item, human_size, human_time, platform_str,
+    recipients_human, short_item, state_label, CliError, Output, ShortItem,
 };
 
 /// Message emitted while a command runs.
@@ -300,6 +301,55 @@ fn settings_human(s: &ferrybeam_core::Settings) -> String {
         },
         s.server_url.as_deref().unwrap_or("official server"),
     )
+}
+
+/// Human description of the plan.
+pub fn plan_human(plan: Option<&Plan>) -> String {
+    let Some(plan) = plan else {
+        return "FerryBeam Plus: not active".to_string();
+    };
+    let mut s = format!(
+        "FerryBeam Plus: active until {}",
+        human_time(plan.expires_at_ms)
+    );
+    if let Some(cap) = plan.relay_file_cap {
+        s.push_str(&format!(
+            "\nFiles over the official relay: up to {}",
+            human_size(cap)
+        ));
+    }
+    s
+}
+
+/// In one-shot mode, waits until the server answered the registration,
+/// which is what brings the current plan.
+async fn server_answer(node: &Node, ctx: &Ctx) {
+    if ctx.daemon || !node.server_status().active {
+        return;
+    }
+    let deadline = Instant::now() + ctx.sync_timeout;
+    while !node.server_status().registered {
+        if Instant::now() >= deadline {
+            ctx.progress("Note: the server did not answer; showing what this device last knew");
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// `redeem` failures in terms of the code (the general wording of
+/// `unsupported` and `network` says too little here).
+fn redeem_error(e: ferrybeam_core::Error) -> CliError {
+    let summary = match e.code() {
+        ErrorCode::Unsupported => {
+            "no server is in use, so codes cannot be redeemed; check the server and the relay policy with `ferrybeam settings`"
+        }
+        ErrorCode::Network => {
+            "the code could not be checked: the server cannot be reached or refused the request; try again later"
+        }
+        _ => return e.into(),
+    };
+    CliError::new(e.code().as_str(), format!("{summary} ({e})"), exit::FAILED)
 }
 
 /// Human description of the storage usage.
@@ -639,6 +689,24 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
                 ));
             }
             delete_everywhere(node, ctx, id).await
+        }
+        Command::Plan => {
+            server_answer(node, ctx).await;
+            let plan = node.plan();
+            Ok(Output::new(
+                json!({ "plan": to_value(&plan) }),
+                plan_human(plan.as_ref()),
+            ))
+        }
+        Command::Redeem { code } => {
+            let plan = node.redeem_code(&code).await.map_err(redeem_error)?;
+            Ok(Output::new(
+                json!({ "plan": to_value(&plan) }),
+                format!(
+                    "Code redeemed; the other devices of the circle learn it from the server\n{}",
+                    plan_human(Some(&plan))
+                ),
+            ))
         }
         Command::Settings => {
             let s = node.settings();
@@ -1443,6 +1511,44 @@ mod tests {
 
     fn dev(b: u8) -> DeviceId {
         DeviceId::from_bytes([b; 32])
+    }
+
+    #[test]
+    fn plan_and_redeem_wording() {
+        assert_eq!(plan_human(None), "FerryBeam Plus: not active");
+        let mut plan = Plan {
+            expires_at_ms: 1_800_000_000_000,
+            relay_file_cap: None,
+        };
+        let until = format!(
+            "FerryBeam Plus: active until {}",
+            human_time(plan.expires_at_ms)
+        );
+        assert_eq!(plan_human(Some(&plan)), until);
+        plan.relay_file_cap = Some(1 << 30);
+        assert_eq!(
+            plan_human(Some(&plan)),
+            format!("{until}\nFiles over the official relay: up to 1.0 GiB")
+        );
+
+        use ferrybeam_core::Error;
+        for (error, code, says) in [
+            (Error::InvalidCode, "invalid_code", "already used"),
+            (
+                Error::Unsupported("x".into()),
+                "unsupported",
+                "no server is in use",
+            ),
+            (
+                Error::Network("x".into()),
+                "network",
+                "server cannot be reached",
+            ),
+        ] {
+            let e = redeem_error(error);
+            assert_eq!((e.code.as_str(), e.exit), (code, exit::FAILED));
+            assert!(e.message.contains(says), "{}", e.message);
+        }
     }
 
     #[test]

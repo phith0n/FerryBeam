@@ -159,7 +159,7 @@ worker-src 'self'; font-src 'none'; object-src 'none'; base-uri 'none'; form-act
   a file named `.pdf` can be opened in the browser's own PDF reader, in a tab of its own and always as
   `application/pdf`, where the browser has one (`navigator.pdfViewerEnabled`). SVG, HTML and every other file are
   only saved, never displayed. Saved files go out as `application/octet-stream` under a cleaned name.
-- Files over 100 MB cannot travel through the shared relay, which is the browser's only path: the page refuses to
-  send them and says so on received ones.
+- Files over 100 MB (more when a FerryBeam Plus plan allows it) cannot travel through the shared relay, which is the
+  browser's only path: the page refuses to send them and says so on received ones.
 - Words like "relay", "direct" or "ticket" do not appear; the web version always connects through the server, so a
   connected device reads "Connected" with the dashed route glyph.

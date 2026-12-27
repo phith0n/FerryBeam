@@ -252,6 +252,8 @@ pub enum FbEvent {
         item: Option<FbItemId>,
     },
     CircleChanged,
+    /// What `plan` returns changed.
+    PlanChanged,
     /// `send_files` is hashing its files; the entries appear when it is done.
     SendPreparing {
         send_id: i64,
@@ -335,6 +337,14 @@ pub enum FbBleCommand {
     Disconnect { link: u32, ban: bool },
 }
 
+/// `Plan`: the paid plan that covers this device's group.
+pub struct FbPlan {
+    pub expires_at_ms: i64,
+    /// Largest file over the official relay under the plan; `None` = the
+    /// built-in cap.
+    pub relay_file_cap: Option<i64>,
+}
+
 /// `Node::storage_usage`.
 pub struct FbStorageUsage {
     pub received_files: i64,
@@ -390,6 +400,13 @@ fn parse_item(id: &FbItemId) -> Result<ItemId, FbError> {
 
 fn to_i64(v: u64) -> i64 {
     v.min(i64::MAX as u64) as i64
+}
+
+fn plan(p: core::Plan) -> FbPlan {
+    FbPlan {
+        expires_at_ms: to_i64(p.expires_at_ms),
+        relay_file_cap: p.relay_file_cap.map(to_i64),
+    }
 }
 
 fn report(r: core::CleanupReport) -> FbCleanupReport {
@@ -572,6 +589,7 @@ fn event(e: Event) -> FbEvent {
             item: item.map(item_id),
         },
         Event::CircleChanged => FbEvent::CircleChanged,
+        Event::PlanChanged => FbEvent::PlanChanged,
         Event::SendPreparing {
             send_id,
             files_done,
@@ -1160,6 +1178,18 @@ impl FbNode {
     pub async fn handle_push(&self, payload: String) -> Result<(), FbError> {
         let node = self.node.clone();
         on_rt(async move { Ok(node.handle_push(&payload).await?) }).await
+    }
+
+    /// `Node::plan`: the plan that covers this device now, if any.
+    pub fn plan(&self) -> Option<FbPlan> {
+        self.node.plan().map(plan)
+    }
+
+    /// `Node::redeem_code`: applies an activation code to this device's
+    /// group; returns the plan it then has.
+    pub async fn redeem_code(&self, code: String) -> Result<FbPlan, FbError> {
+        let node = self.node.clone();
+        on_rt(async move { Ok(plan(node.redeem_code(&code).await?)) }).await
     }
 
     /// `Node::check_presence`: every connected device is asked to answer

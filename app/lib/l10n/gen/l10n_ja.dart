@@ -1558,4 +1558,32 @@ class L10nJa extends L10n {
   String updateNotesTitle(String version) {
     return '$version の更新内容';
   }
+
+  @override
+  String get plusIntro =>
+      'デバイスが別々のネットワーク上にあると、転送に時間がかかることがあります。FerryBeam Plus では、こうした転送が速くなり、より大きなファイルも送れます。';
+
+  @override
+  String plusActiveUntil(String date) {
+    return '$date まで有効';
+  }
+
+  @override
+  String get plusCode => 'アクティベーションコード';
+
+  @override
+  String get plusAddCode => '別のコードを入力すると、期間を延長できます。';
+
+  @override
+  String get plusActivate => '有効にする';
+
+  @override
+  String get plusCodeInvalid => 'このコードは使用できません。入力ミス、期限切れ、または使用済みの可能性があります。';
+
+  @override
+  String get plusCodeFailed =>
+      'コードを確認できませんでした。インターネット接続を確認して、しばらくしてからもう一度お試しください。';
+
+  @override
+  String get plusActivated => 'FerryBeam Plus が有効になりました。ほかのデバイスでも自動的に有効になります。';
 }

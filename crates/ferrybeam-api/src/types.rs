@@ -317,6 +317,18 @@ pub struct RegisterDeviceRequest {
     /// other members of the circle. A device does not need to list itself.
     #[serde(default)]
     pub allow: Vec<DeviceId>,
+    /// Devices this device knows were removed from its group. They stop
+    /// being covered by the caller's plan.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<DeviceId>,
+    /// This device left its group by itself: it stops being covered by the
+    /// plan it had. Sent once.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub left: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// Effective server side quotas, reported on registration.
@@ -456,6 +468,11 @@ pub struct MailboxPage {
     /// fetch again.
     #[serde(default)]
     pub more: bool,
+    /// When the caller's plan ends, Unix milliseconds; 0 = no plan. Absent
+    /// from a server that knows no plans. A device whose saved plan differs
+    /// registers again to learn the details.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_expires_at_ms: Option<u64>,
 }
 
 /// Body of `POST /v1/mailbox/ack`.
@@ -609,6 +626,8 @@ mod tests {
             platform: Platform::Android,
             push: Some(PushRegistration::fcm("tok")),
             allow: vec![id],
+            removed: Vec::new(),
+            left: false,
         };
         assert_eq!(
             serde_json::to_string(&req).unwrap(),
@@ -621,6 +640,8 @@ mod tests {
             platform: Platform::Cli,
             push: None,
             allow: vec![],
+            removed: Vec::new(),
+            left: false,
         };
         assert_eq!(
             serde_json::to_string(&none).unwrap(),
@@ -645,6 +666,92 @@ mod tests {
         assert!(other.platform.is_well_formed());
         assert!(!Platform::Other("Bad Value".into()).is_well_formed());
         assert!(!Platform::Other(String::new()).is_well_formed());
+    }
+
+    #[test]
+    fn removed_and_left_are_only_sent_when_set() {
+        let old: RegisterDeviceRequest =
+            serde_json::from_str(r#"{"platform":"cli","push":null,"allow":[]}"#).unwrap();
+        assert!(old.removed.is_empty() && !old.left);
+        // Byte for byte what a client without the fields sends.
+        assert_eq!(
+            serde_json::to_string(&old).unwrap(),
+            r#"{"platform":"cli","push":null,"allow":[]}"#
+        );
+        let new = RegisterDeviceRequest {
+            removed: vec![DeviceId::from_hex(HEX).unwrap()],
+            left: true,
+            ..old
+        };
+        let json = serde_json::to_string(&new).unwrap();
+        assert_eq!(
+            json,
+            format!(
+                r#"{{"platform":"cli","push":null,"allow":[],"removed":["{HEX}"],"left":true}}"#
+            )
+        );
+        let parsed: RegisterDeviceRequest = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, new);
+    }
+
+    #[test]
+    fn plan_is_optional_in_a_registration_answer() {
+        // A server without plans, and a device without one.
+        let old: RegisterDeviceResponse = serde_json::from_str(r#"{"created":true}"#).unwrap();
+        assert_eq!(old.plan, None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("plan"));
+
+        let bare = r#"{"created":false,"plan":{"expires_at_ms":5,"later":1}}"#;
+        let bare: RegisterDeviceResponse = serde_json::from_str(bare).unwrap();
+        let plan = Plan {
+            expires_at_ms: 5,
+            relay_file_cap_bytes: None,
+        };
+        assert_eq!(bare.plan, Some(plan));
+        assert_eq!(
+            serde_json::to_string(&plan).unwrap(),
+            r#"{"expires_at_ms":5}"#
+        );
+        let full = Plan {
+            relay_file_cap_bytes: Some(1 << 30),
+            ..plan
+        };
+        let json = serde_json::to_string(&full).unwrap();
+        assert_eq!(
+            json,
+            r#"{"expires_at_ms":5,"relay_file_cap_bytes":1073741824}"#
+        );
+        assert_eq!(serde_json::from_str::<Plan>(&json).unwrap(), full);
+        assert!(serde_json::from_str::<Plan>("{}").is_err());
+    }
+
+    #[test]
+    fn mailbox_page_tells_no_plan_from_a_server_without_plans() {
+        let page = |json: &str| serde_json::from_str::<MailboxPage>(json).unwrap();
+        let old = page(r#"{"messages":[]}"#);
+        assert_eq!(old.plan_expires_at_ms, None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("plan"));
+        let none = page(r#"{"messages":[],"more":false,"plan_expires_at_ms":0}"#);
+        assert_eq!(none.plan_expires_at_ms, Some(0));
+        let json = serde_json::to_string(&none).unwrap();
+        assert!(json.contains(r#""plan_expires_at_ms":0"#), "{json}");
+    }
+
+    #[test]
+    fn redeem_bodies_match_the_documented_shape() {
+        let request = RedeemRequest {
+            code: "ABCDE-12345".into(),
+        };
+        let json = serde_json::to_string(&request).unwrap();
+        assert_eq!(json, r#"{"code":"ABCDE-12345"}"#);
+        let parsed: RedeemRequest =
+            serde_json::from_str(r#"{"code":"ABCDE-12345","future":true}"#).unwrap();
+        assert_eq!(parsed, request);
+        assert!(serde_json::from_str::<RedeemRequest>("{}").is_err());
+
+        let response = r#"{"plan":{"expires_at_ms":5},"future":true}"#;
+        let response: RedeemResponse = serde_json::from_str(response).unwrap();
+        assert_eq!(response.plan.expires_at_ms, 5);
     }
 
     #[test]
