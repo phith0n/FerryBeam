@@ -195,6 +195,15 @@ Confirmed in the code; each is a small change unless noted.
   computer right after the iPhone's Bluetooth came back on
 - [ ] Seen on Linux, not investigated: while a link with a phone that is not paired is up, the Linux app still
   tries about every 31 s to connect to the address that phone advertises from, and fails
+- [ ] LAN discovery (mDNS) leaves the choice of interface to the operating system: `iroh-mdns-address-lookup` 0.6.1
+  passes no interfaces to `swarm-discovery` 0.6.6. Where a VPN or virtual machine adapter is the default, or the
+  default is broken (see the paused Wi-Fi link under Ideas), devices on the same network are not found; with
+  internet they still connect through remembered addresses, the relay and hole punching. Known upstream
+  (n0-computer/iroh#3533, n0-computer/iroh-address-lookups#26 and its open pull request 7,
+  rkuhn/swarm-discovery#33). Wait for upstream. Tried and set aside: a standard mDNS library in its place is not
+  seen by released versions; `swarm-discovery`'s named-interface mode loses peers on a healthy network and takes
+  replies meant for the system's resolver; a second discovery stack next to the present one works but is not
+  worth its cost for this alone
 
 ### Platform deadlines
 
@@ -221,7 +230,7 @@ Confirmed in the code; each is a small change unless noted.
 - [ ] Notification actions, such as "Copy" on a received text
 - [ ] Storage: save several files at once, export a folder, progress for large exports
 - [ ] iPhone local discovery (Bonjour or the multicast entitlement); today an iPhone finds LAN peers only through addresses it already knows
-- [ ] Faster nearby transfer without a network: Wi-Fi Direct, AWDL, Wi-Fi Aware; Bluetooth between Apple devices runs at about 16–17 KB/s
+- [ ] Faster nearby transfer when two devices share no network. A Wi-Fi link between an Android phone and a Windows PC is built and works on devices (draft phith0n/FerryBeam#39: the PC starts a temporary Wi-Fi network, the phone joins it next to its own Wi-Fi, 42–53 MB/s) but is **paused**: on Windows 11 26H2 any Wi-Fi Direct network an app hosts leaves multicast group memberships without an owner on the virtual adapter, and programs that use the default interface for mDNS, LLMNR or SSDP then fail until the PC restarts. We cannot prevent that, and our own LAN discovery is one of those programs (see Bugs). Pick it up when Windows no longer does this or our discovery names its interfaces; the side effect on other programs stays a decision. Not built: two Android phones, Apple devices among themselves (Network.framework peer-to-peer), an iPhone with an Android phone (Wi-Fi Aware); Bluetooth between Apple devices runs at about 16–17 KB/s
 - [ ] iOS: keep transfers running in the background beyond the ~30 s the system allows
 - [ ] iPad support
 - [ ] Paid subscription that lifts the free relay's speed and file-size limits; the server's registration response would then supply the relay address and limits instead of build-time constants
