@@ -88,8 +88,8 @@ this order; every row has one default, and a person who never opens the page get
 
 | Group | Row | Kept by |
 |---|---|---|
+| (first, a card) | FerryBeam Plus: what it gives, or until when a plan covers this device; the field for an activation code | the core (`plan`, `redeem_code`) |
 | This device | Device name: opens the rename dialog (also reachable from the device's page on Devices) | the core (`rename`) |
-| FerryBeam Plus | Until when a plan covers this device; the field for an activation code | the core (`plan`, `redeem_code`) |
 | Files | Download automatically: a switch | the core (`auto_download_limit`) |
 | Storage | Space used, file count, space left in the browser; clear files older than 30 days; clear files already saved | the core (`storage_usage`, `cleanup`) |
 | Messages | Press Enter to send: shown only where a hardware keyboard is the norm (`(any-pointer: fine)`) | this browser |

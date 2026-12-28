@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 
 const _row = ValueKey('open-plus');
 const _field = ValueKey('plus-code');
+const _enter = ValueKey('plus-enter-code');
 const _button = ValueKey('plus-activate');
 
 /// The app on its settings page.
@@ -81,6 +82,10 @@ void main() {
     await tester.tap(find.byKey(_row));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('plus-status')), findsNothing);
+    expect(find.byKey(_field), findsNothing);
+    await tester.tap(find.byKey(_enter));
+    await tester.pumpAndSettle();
+    expect(find.text('Turn on Plus'), findsOneWidget);
 
     Future<void> enter(String code) async {
       await tester.enterText(find.byKey(_field), code);
@@ -100,14 +105,31 @@ void main() {
     backend.redeemError = null;
     await enter('ABCF');
     expect(controller.plan, isNotNull);
+    // The sheet closes; the page shows the plan and says so once.
+    expect(find.byKey(_field), findsNothing);
+    expect(find.byKey(const ValueKey('plus-status')), findsOneWidget);
     expect(find.textContaining('Active until'), findsOneWidget);
+    expect(find.text('Files up to 2 GB'), findsOneWidget);
     expect(find.textContaining('Your other devices'), findsOneWidget);
-    expect(find.textContaining('couldn’t be checked'), findsNothing);
-    // The field is empty and there for another code.
-    expect(
-      tester.widget<TextField>(find.byKey(_field)).controller!.text,
-      isEmpty,
-    );
+    expect(find.byIcon(Icons.bolt_rounded), findsNothing);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.bolt_rounded), findsOneWidget);
+
+    // Another code extends it.
+    final until = controller.plan!.expiresAt;
+    await tester.tap(find.byKey(_enter));
+    await tester.pumpAndSettle();
+    expect(find.text('Another code extends the time.'), findsOneWidget);
+    await enter('ABCG');
+    expect(controller.plan!.expiresAt.isAfter(until), isTrue);
+
+    // The confirmation is gone the next time the page opens.
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(_row));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Your other devices'), findsNothing);
     await _close(tester, backend, controller);
   });
 
@@ -167,7 +189,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('plus-status')), findsOneWidget);
     expect(find.byKey(_field), findsNothing);
-    expect(find.byKey(_button), findsNothing);
+    expect(find.byKey(_enter), findsNothing);
     await _close(tester, backend, controller);
   });
 }

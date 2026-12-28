@@ -1528,7 +1528,10 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get plusIntro => '设备不在同一网络时，传输可能较慢。FerryBeam Plus 可加快这类传输，并支持更大的文件。';
+  String get plusCardBody => '传输更快，文件更大';
+
+  @override
+  String get plusOn => 'Plus 已开启';
 
   @override
   String plusActiveUntil(String date) {
@@ -1536,13 +1539,57 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get plusHeadline => '传得更快，传得更大';
+
+  @override
+  String get plusTagline => '设备不在同一网络，传输也流畅';
+
+  @override
+  String get plusFaster => '跨网络传输更快';
+
+  @override
+  String get plusFasterBody => '设备不在同一 Wi-Fi 时，文件更快送达。';
+
+  @override
+  String get plusLarger => '支持更大的文件';
+
+  @override
+  String get plusLargerBody => '设备不在同一网络时，也能发送更大的文件。';
+
+  @override
+  String get plusDevices => '所有设备都能用';
+
+  @override
+  String get plusDevicesBody => '开启一次，你添加的所有设备自动生效。';
+
+  @override
+  String get plusFreeNote => '在同一 Wi-Fi 下，FerryBeam 本来就是全速，而且免费。';
+
+  @override
+  String get plusHaveCode => '我有激活码';
+
+  @override
+  String plusFilesUpTo(String size) {
+    return '文件最大 $size';
+  }
+
+  @override
+  String get plusOnDevices => '所有设备都能用';
+
+  @override
+  String get plusAnotherCode => '输入新的激活码';
+
+  @override
   String get plusCode => '激活码';
 
   @override
-  String get plusAddCode => '输入新的激活码可延长有效期。';
+  String get plusAddCode => '新的激活码可延长有效期。';
 
   @override
-  String get plusActivate => '激活';
+  String get plusTurnOn => '开启 Plus';
+
+  @override
+  String get plusExtend => '延长 Plus';
 
   @override
   String get plusCodeInvalid => '激活码无效。可能输入有误、已过期或已被使用。';
@@ -1551,7 +1598,7 @@ class L10nZh extends L10n {
   String get plusCodeFailed => '暂时无法验证激活码。请检查网络，稍后重试。';
 
   @override
-  String get plusActivated => 'FerryBeam Plus 已开启，你的其他设备会自动生效。';
+  String get plusActivated => '你的其他设备会自动生效。';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -3080,7 +3127,10 @@ class L10nZhHant extends L10nZh {
   }
 
   @override
-  String get plusIntro => '裝置不在同一網路時，傳輸可能較慢。FerryBeam Plus 可加快這類傳輸，並支援更大的檔案。';
+  String get plusCardBody => '傳輸更快，檔案更大';
+
+  @override
+  String get plusOn => 'Plus 已開啟';
 
   @override
   String plusActiveUntil(String date) {
@@ -3088,13 +3138,57 @@ class L10nZhHant extends L10nZh {
   }
 
   @override
+  String get plusHeadline => '傳得更快，傳得更大';
+
+  @override
+  String get plusTagline => '裝置不在同一網路，傳輸也流暢';
+
+  @override
+  String get plusFaster => '跨網路傳輸更快';
+
+  @override
+  String get plusFasterBody => '裝置不在同一個 Wi-Fi 時，檔案更快送達。';
+
+  @override
+  String get plusLarger => '支援更大的檔案';
+
+  @override
+  String get plusLargerBody => '裝置不在同一網路時，也能傳送更大的檔案。';
+
+  @override
+  String get plusDevices => '所有裝置都能用';
+
+  @override
+  String get plusDevicesBody => '開啟一次，你新增的所有裝置自動生效。';
+
+  @override
+  String get plusFreeNote => '在同一個 Wi-Fi 下，FerryBeam 本來就是全速，而且免費。';
+
+  @override
+  String get plusHaveCode => '我有啟用碼';
+
+  @override
+  String plusFilesUpTo(String size) {
+    return '檔案最大 $size';
+  }
+
+  @override
+  String get plusOnDevices => '所有裝置都能用';
+
+  @override
+  String get plusAnotherCode => '輸入新的啟用碼';
+
+  @override
   String get plusCode => '啟用碼';
 
   @override
-  String get plusAddCode => '輸入新的啟用碼可延長有效期限。';
+  String get plusAddCode => '新的啟用碼可延長有效期限。';
 
   @override
-  String get plusActivate => '啟用';
+  String get plusTurnOn => '開啟 Plus';
+
+  @override
+  String get plusExtend => '延長 Plus';
 
   @override
   String get plusCodeInvalid => '啟用碼無效。可能輸入有誤、已過期或已被使用。';
@@ -3103,5 +3197,5 @@ class L10nZhHant extends L10nZh {
   String get plusCodeFailed => '暫時無法驗證啟用碼。請檢查網路，稍後重試。';
 
   @override
-  String get plusActivated => 'FerryBeam Plus 已開啟，你的其他裝置會自動生效。';
+  String get plusActivated => '你的其他裝置會自動生效。';
 }

@@ -112,6 +112,10 @@ class _SettingsPageState extends State<SettingsPage> {
     return PageFrame(
       title: l.navSettings,
       children: [
+        if (PlusAccess.of(context) != PlusAccess.hidden) ...[
+          const PlusCard(),
+          const SizedBox(height: 24),
+        ],
         SectionLabel(l.thisDevice),
         PaperCard(
           child: Column(
@@ -195,18 +199,6 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ),
         ),
-        if (PlusAccess.of(context) != PlusAccess.hidden) ...[
-          const SizedBox(height: 24),
-          PaperCard(
-            child: SettingRow(
-              key: const ValueKey('open-plus'),
-              title: plusName,
-              subtitle: plusStatus(context),
-              onTap: () => PlusPage.open(context),
-              trailing: Icon(Icons.chevron_right_rounded, color: c.inkFaint),
-            ),
-          ),
-        ],
         // Everything technical is one row away, on its own page; the
         // default needs nothing from the user.
         const SizedBox(height: 24),
@@ -379,14 +371,6 @@ Widget _autoDownloadSetting() => ChoiceSetting<int>(
   },
 );
 
-/// A size as the user picks it: whole gigabytes and megabytes without
-/// decimals ("10 MB", not "10.0 MB").
-String _roundSize(int bytes) => bytes > 0 && bytes % (1024 * _mb) == 0
-    ? '${bytes ~/ (1024 * _mb)} GB'
-    : bytes % _mb == 0
-    ? '${bytes ~/ _mb} MB'
-    : formatBytes(bytes);
-
 /// "When the connection is slow" (the core's `slow_files`, a rule of the
 /// receiving device): ask above a size (10 MB by default), never ask, or
 /// always wait for a fast connection. A slow connection is the relay or
@@ -404,7 +388,7 @@ Widget _slowFilesSetting() => ChoiceSetting<SlowFiles>(
       ? l.slowFilesWait
       : rule.limit == null
       ? l.slowFilesAlways
-      : l.slowFilesAsk(_roundSize(rule.limit!)),
+      : l.slowFilesAsk(formatRoundBytes(rule.limit!)),
   keyOf: (rule) => rule.never
       ? 'never'
       : rule.limit == null
@@ -418,7 +402,9 @@ Widget _slowFilesSetting() => ChoiceSetting<SlowFiles>(
   // The largest file a shared relay carries at all, whatever the rule.
   note: (l, app, rule) {
     final cap = app.relayCapBytes;
-    return cap == null || rule.never ? null : l.slowFilesCap(_roundSize(cap));
+    return cap == null || rule.never
+        ? null
+        : l.slowFilesCap(formatRoundBytes(cap));
   },
   onChanged: (app, rule) {
     final view = app.connection;

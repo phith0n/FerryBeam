@@ -1686,8 +1686,10 @@ class L10nEn extends L10n {
   }
 
   @override
-  String get plusIntro =>
-      'When your devices are on different networks, transfers can be slow. FerryBeam Plus makes them faster and lets you send larger files.';
+  String get plusCardBody => 'Faster transfers, larger files';
+
+  @override
+  String get plusOn => 'Plus is on';
 
   @override
   String plusActiveUntil(String date) {
@@ -1695,13 +1697,60 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get plusHeadline => 'Send faster. Send bigger.';
+
+  @override
+  String get plusTagline => 'Smooth even across different networks';
+
+  @override
+  String get plusFaster => 'Faster between networks';
+
+  @override
+  String get plusFasterBody =>
+      'When your devices aren’t on the same Wi-Fi, files arrive sooner.';
+
+  @override
+  String get plusLarger => 'Larger files';
+
+  @override
+  String get plusLargerBody =>
+      'Send larger files when your devices are on different networks.';
+
+  @override
+  String get plusDevices => 'All your devices';
+
+  @override
+  String get plusDevicesBody => 'Turn it on once. Paired devices get it too.';
+
+  @override
+  String get plusFreeNote =>
+      'On the same Wi-Fi, FerryBeam is already at full speed, and free.';
+
+  @override
+  String get plusHaveCode => 'I have an activation code';
+
+  @override
+  String plusFilesUpTo(String size) {
+    return 'Files up to $size';
+  }
+
+  @override
+  String get plusOnDevices => 'On all your devices';
+
+  @override
+  String get plusAnotherCode => 'Enter another code';
+
+  @override
   String get plusCode => 'Activation code';
 
   @override
-  String get plusAddCode => 'Enter another code to extend the time.';
+  String get plusAddCode => 'Another code extends the time.';
 
   @override
-  String get plusActivate => 'Activate';
+  String get plusTurnOn => 'Turn on Plus';
+
+  @override
+  String get plusExtend => 'Extend Plus';
 
   @override
   String get plusCodeInvalid =>
@@ -1712,6 +1761,5 @@ class L10nEn extends L10n {
       'The code couldn’t be checked. Check your internet connection and try again in a moment.';
 
   @override
-  String get plusActivated =>
-      'FerryBeam Plus is on. Your other devices get it automatically.';
+  String get plusActivated => 'Your other devices get it automatically.';
 }

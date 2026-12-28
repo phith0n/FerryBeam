@@ -1,8 +1,9 @@
-// The settings page (app/lib/ui/settings/): this device's name, FerryBeam
-// Plus, receiving files, storage, the send key, appearance, the version, and signing this
-// browser out. Every row has one default and a person who never opens this
-// page gets the best behaviour. Theme, language and the send key belong to
-// this browser (state/prefs.ts); the rest is the device's (the core's).
+// The settings page (app/lib/ui/settings/): FerryBeam Plus, this device's
+// name, receiving files, storage, the send key, appearance, the version, and
+// signing this browser out. Every row has one default and a person who never
+// opens this page gets the best behaviour. Theme, language and the send key
+// belong to this browser (state/prefs.ts); the rest is the device's (the
+// core's).
 
 import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -42,6 +43,8 @@ export function SettingsPage(): JSX.Element {
             <h1 class="t-title-l">{t.navSettings}</h1>
           </div>
 
+          <PlusCard />
+
           <h2 class="section-label">{t.thisDevice}</h2>
           <div class="paper">
             <button class="setting-row" type="button" disabled={!self} onClick={() => setRenaming(true)}>
@@ -52,9 +55,6 @@ export function SettingsPage(): JSX.Element {
               </span>
             </button>
           </div>
-
-          <h2 class="section-label">FerryBeam Plus</h2>
-          <PlusCard />
 
           <h2 class="section-label">{t.settingsFiles}</h2>
           <div class="paper">

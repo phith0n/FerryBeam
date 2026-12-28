@@ -1560,8 +1560,10 @@ class L10nJa extends L10n {
   }
 
   @override
-  String get plusIntro =>
-      'デバイスが別々のネットワーク上にあると、転送に時間がかかることがあります。FerryBeam Plus では、こうした転送が速くなり、より大きなファイルも送れます。';
+  String get plusCardBody => '転送が速く、ファイルも大きく';
+
+  @override
+  String get plusOn => 'Plus は有効です';
 
   @override
   String plusActiveUntil(String date) {
@@ -1569,13 +1571,57 @@ class L10nJa extends L10n {
   }
 
   @override
+  String get plusHeadline => 'もっと速く、もっと大きく';
+
+  @override
+  String get plusTagline => '別々のネットワークでもスムーズ';
+
+  @override
+  String get plusFaster => '別のネットワークでも速い転送';
+
+  @override
+  String get plusFasterBody => 'デバイスが同じ Wi-Fi にないときも、ファイルが早く届きます。';
+
+  @override
+  String get plusLarger => 'より大きなファイル';
+
+  @override
+  String get plusLargerBody => 'デバイスが別々のネットワークにあるときも、より大きなファイルを送れます。';
+
+  @override
+  String get plusDevices => 'すべてのデバイスで使えます';
+
+  @override
+  String get plusDevicesBody => '一度有効にすると、追加したすべてのデバイスで使えます。';
+
+  @override
+  String get plusFreeNote => '同じ Wi-Fi なら、もともと最高速度で無料です。';
+
+  @override
+  String get plusHaveCode => 'アクティベーションコードを入力';
+
+  @override
+  String plusFilesUpTo(String size) {
+    return '$size までのファイル';
+  }
+
+  @override
+  String get plusOnDevices => 'すべてのデバイスで使えます';
+
+  @override
+  String get plusAnotherCode => '別のコードを入力';
+
+  @override
   String get plusCode => 'アクティベーションコード';
 
   @override
-  String get plusAddCode => '別のコードを入力すると、期間を延長できます。';
+  String get plusAddCode => '別のコードで期間を延長できます。';
 
   @override
-  String get plusActivate => '有効にする';
+  String get plusTurnOn => 'Plus を有効にする';
+
+  @override
+  String get plusExtend => 'Plus を延長する';
 
   @override
   String get plusCodeInvalid => 'このコードは使用できません。入力ミス、期限切れ、または使用済みの可能性があります。';
@@ -1585,5 +1631,5 @@ class L10nJa extends L10n {
       'コードを確認できませんでした。インターネット接続を確認して、しばらくしてからもう一度お試しください。';
 
   @override
-  String get plusActivated => 'FerryBeam Plus が有効になりました。ほかのデバイスでも自動的に有効になります。';
+  String get plusActivated => 'ほかのデバイスでも自動的に有効になります。';
 }

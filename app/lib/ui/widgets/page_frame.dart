@@ -74,13 +74,16 @@ class SectionLabel extends StatelessWidget {
 }
 
 class PaperCard extends StatelessWidget {
-  const PaperCard({super.key, required this.child});
+  const PaperCard({super.key, required this.child, this.color});
 
   final Widget child;
 
+  /// Instead of paper.
+  final Color? color;
+
   @override
   Widget build(BuildContext context) => Material(
-    color: context.fb.paper,
+    color: color ?? context.fb.paper,
     borderRadius: BorderRadius.circular(FbShape.entry),
     clipBehavior: Clip.antiAlias,
     child: child,
@@ -157,10 +160,18 @@ class SettingRow extends StatelessWidget {
 /// A pushed page with a back button and the same readable column as
 /// [PageFrame].
 class SubPage extends StatelessWidget {
-  const SubPage({super.key, required this.title, required this.children});
+  const SubPage({
+    super.key,
+    required this.title,
+    required this.children,
+    this.centered = false,
+  });
 
   final String title;
   final List<Widget> children;
+
+  /// The column in the middle of a wide window instead of at its left edge.
+  final bool centered;
 
   @override
   Widget build(BuildContext context) {
@@ -173,7 +184,7 @@ class SubPage extends StatelessWidget {
           padding: EdgeInsets.fromLTRB(side, 8, side, 32),
           children: [
             Align(
-              alignment: Alignment.topLeft,
+              alignment: centered ? Alignment.topCenter : Alignment.topLeft,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 640),
                 child: Column(

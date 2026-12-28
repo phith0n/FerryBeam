@@ -632,14 +632,14 @@ FerryBeam is for people who know nothing about networks. Every rule below follow
   Bluetooth) and "Not connected"; a ticket is a "pairing code"; waiting files say they wait for "a faster
   connection" and offer "Send now (slower)".
 - **The settings page** holds what decides how the app behaves on this device, in everyday words; no choice there
-  can stop things from arriving. In order: **This device** (the device name, which opens the rename dialog; on
-  computers "Start with Windows" / "Open at login"), **Files** ("Download automatically"; "When the connection is
+  can stop things from arriving. In order: the **FerryBeam Plus** card
+  (official servers only; on iPhone only while a plan is active), **This device** (the device name, which opens
+  the rename dialog; on computers "Start with Windows" / "Open at login"), **Files** ("Download automatically"; "When the connection is
   slow": ask above 1–100 MB, default 10 MB, don't ask, or always wait for a faster connection, with the shared
   relays' size cap stated in plain words), **Storage**, **Messages** (computers: "Press Enter to send" and "Notify
   about new messages"; computers and Android: "Show content in notifications"; the group is hidden on iPhone),
-  **Appearance** (theme and language, each "Follow system" by default, applied at once), the **FerryBeam Plus**
-  row (official servers only; on iPhone only while a plan is active), the **Advanced settings** row, and
-  **About** (version and licences). A choice from a few fixed answers is a menu button on computers and
+  **Appearance** (theme and language, each "Follow system" by default, applied at once), the **Advanced settings**
+  row, and **About** (version and licences). A choice from a few fixed answers is a menu button on computers and
   Android and a row that opens a checkmark list on iPhone (`ChoiceSetting` in `settings_page.dart`).
 - **Reset this device** (Advanced settings), after a confirmation that says what goes (history, settings, received
   files; files saved elsewhere stay): the settings pages close, the device leaves the user's other devices
