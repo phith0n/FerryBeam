@@ -17,6 +17,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Fixed FerryBeam sometimes closing by itself on Android when one transfer started right after another ended.
+- Adding a device over Bluetooth no longer fails when the two devices had been next to each other for a while.
+- Entering a wrong pairing code a few times no longer blocks adding the device for ten minutes.
+- A pairing code is no longer shown as expired when the clock of the device that scans it is ahead.
 
 ## 1.4.0 - 2026-12-25
 

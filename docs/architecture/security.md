@@ -98,9 +98,10 @@ Joining a circle requires a **pairing code** (ticket): the host's device ID, add
   its last 48 characters masked, so what is visible on screen is not enough to pair. Tickets are redacted in debug
   output and the secret is never logged.
 - **Guessing limits.** The host answers a wrong secret after a 500 ms pause. Wrong secrets that share the first 4 bytes
-  of a live ticket count against that ticket, which is voided after 5 of them; wrong secrets that match no ticket count
-  against the sending device, which is refused for 10 minutes after 5. A host serves at most 16 pairing connections at
-  a time, at most 2 per device, and keeps at most 8 requests waiting for its user.
+  of a live ticket count against that ticket, which is voided after 5 of them; wrong secrets that match no ticket void
+  nothing. Nothing is held against the device that sent them, so a user who tried a withdrawn code a few times can
+  still pair with the right one. A host serves at most 16 pairing connections at a time, at most 2 per device, and
+  keeps at most 8 requests waiting for its user.
 - **Bounded work for strangers.** Before the secret is verified, the host reads one frame of at most 4 KiB; the joining
   device's roster is read only after the secret matched.
 - **Right host.** The joining device dials the device ID in the ticket and QUIC authenticates that key, so a stranger

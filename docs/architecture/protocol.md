@@ -172,8 +172,7 @@ message PairTicket {
 Readers accept at most 2048 characters, ignore surrounding whitespace and trailing `=`, require a valid Ed25519 `host`
 and a 16-byte secret, and skip addresses they cannot parse. Writers list private IPv4 addresses first, then other
 IPv4, then IPv6, and put the secret and expiry last, so that hiding the last 48 characters of the text hides the
-secret. Whether a ticket has expired is decided by the host's clock; a joining device refuses on its own only tickets
-more than 10 minutes past their expiry by its clock.
+secret. Only the host decides, by its own clock, whether a ticket has expired; a joining device does not check.
 
 ## Pairing (`ferrybeam/pair/6`)
 
@@ -214,9 +213,9 @@ enum PairStatus {
 Host side:
 
 1. Accept the stream and read `PairRequest` (at most 4 KiB) within 10 s (15 s over Bluetooth).
-2. Check the secret in constant time against the live tickets. On a miss, wait 500 ms and answer `Refused`; on an
-   expired ticket answer `Expired`; if the host is already in a pairing, wait 500 ms, keep the ticket usable and answer
-   `Busy`. A matching ticket is consumed.
+2. Check the secret in constant time against the live tickets. On a miss, wait 500 ms and answer `Refused`; on a
+   ticket up to 10 minutes past its expiry answer `Expired` (after that it counts as a miss); if the host is already in a
+   pairing, wait 500 ms, keep the ticket usable and answer `Busy`. A matching ticket is consumed.
 3. Read the joiner's `RosterHello` (at most 256 KiB, same deadline).
 4. If the ticket is a text code and the host already has other members, ask the user (up to 120 s): `Rejected` or
    `Timeout` otherwise.

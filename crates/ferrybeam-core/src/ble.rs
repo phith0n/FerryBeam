@@ -54,8 +54,8 @@ pub enum BleCommand {
         /// The chunk.
         data: Vec<u8>,
     },
-    /// Close a link. With `ban`, do not connect to that advertiser again
-    /// for ten minutes (it is not one of this user's devices).
+    /// Close a link. `ban` asks the platform not to connect to that
+    /// advertiser again for ten minutes; the core always sends `false`.
     Disconnect {
         /// Link to close.
         link: u32,

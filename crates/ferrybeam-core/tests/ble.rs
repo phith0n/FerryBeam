@@ -2,7 +2,9 @@
 //! memory stands in for the platforms: it links nodes that are "in range"
 //! when one of them scans and the other advertises (a `Start` advertises;
 //! `Start { scan: true }` also scans), carries chunks at about 100 KB/s, and
-//! can cut links. Like Android and the Apple platforms it answers every
+//! can cut links. As the contract asks (docs/architecture/bluetooth.md,
+//! section 8.3), a side whose core closed a link it had made does not connect
+//! to that device for 30 s. Like Android and the Apple platforms it answers every
 //! `Start` with the adapter's state (`Adapter { on: true }` while Bluetooth
 //! is usable). The nodes have no IP transports and no relay.
 
@@ -32,6 +34,9 @@ const RATE: f64 = 100_000.0;
 const MAX_CHUNK: u16 = 244;
 /// How far behind its clock a link may fall and catch up at full speed.
 const BURST: Duration = Duration::from_millis(30);
+/// How long a side does not connect to a device after its core closed a link
+/// it had made to it.
+const BACKOFF: Duration = Duration::from_secs(30);
 
 struct Side {
     /// Advertising (told to start).
@@ -41,6 +46,8 @@ struct Side {
     events: Option<mpsc::UnboundedSender<BleEvent>>,
     /// Sides this one refused to link with again (`Disconnect{ban}`).
     banned: HashSet<usize>,
+    /// Sides this one does not connect to until then (`BACKOFF`).
+    backoff: HashMap<usize, Instant>,
     /// Bluetooth is usable (not switched off).
     adapter: bool,
 }
@@ -49,6 +56,8 @@ struct Active {
     sides: (usize, usize),
     ids: (u32, u32),
     alive: Arc<AtomicBool>,
+    /// `sides.1` forgot the link but could not close it.
+    forgotten: bool,
     /// Chunks sent by `sides.0` (and by `sides.1`) are confirmed but never
     /// delivered (a path that works one way only, for a while).
     mute: (Arc<AtomicBool>, Arc<AtomicBool>),
@@ -76,6 +85,8 @@ struct State {
     /// already linked to it that is scanning links to it once more (what
     /// Windows and the phones do).
     new_address_on_start: bool,
+    /// See [`Radio::peripherals_cannot_close`].
+    peripherals_cannot_close: bool,
     /// Every `Disconnect`: (side, link, ban).
     disconnects: Vec<(usize, u32, bool)>,
     /// Links made per pair of sides (smaller side first).
@@ -115,6 +126,7 @@ impl Radio {
                 scanning: false,
                 events: Some(tx),
                 banned: HashSet::new(),
+                backoff: HashMap::new(),
                 adapter: true,
             });
             st.sides.len() - 1
@@ -204,11 +216,6 @@ impl Radio {
         Self::link_all(&mut st);
     }
 
-    /// Whether `by` refused to link with `other`.
-    fn banned(&self, by: usize, other: usize) -> bool {
-        self.st.lock().unwrap().sides[by].banned.contains(&other)
-    }
-
     /// Loses (or delivers again) everything `from` sends to `to`, on the
     /// links there are and on new ones; the platform still reports `Sent`.
     fn set_muted(&self, from: usize, to: usize, on: bool) {
@@ -245,6 +252,12 @@ impl Radio {
     /// See `State::new_address_on_start`.
     fn new_address_on_start(&self) {
         self.st.lock().unwrap().new_address_on_start = true;
+    }
+
+    /// A side that closes a link the other one made only forgets it; the link
+    /// stays up until its central closes it (Windows and the Apple platforms).
+    fn peripherals_cannot_close(&self) {
+        self.st.lock().unwrap().peripherals_cannot_close = true;
     }
 
     /// New links carry this many bytes per second.
@@ -289,7 +302,7 @@ impl Radio {
             .count()
     }
 
-    fn command(&self, side: usize, cmd: BleCommand) {
+    fn command(self: &Arc<Self>, side: usize, cmd: BleCommand) {
         let mut st = self.st.lock().unwrap();
         match cmd {
             BleCommand::Start { scan } => {
@@ -351,6 +364,24 @@ impl Radio {
                     if ban {
                         st.sides[side].banned.insert(other);
                     }
+                    if a == side {
+                        st.sides[side]
+                            .backoff
+                            .insert(other, Instant::now() + BACKOFF);
+                        // Scanning goes on: what is in range is found again
+                        // as soon as the time is over.
+                        let radio = self.clone();
+                        tokio::spawn(async move {
+                            tokio::time::sleep(BACKOFF).await;
+                            Self::link_all(&mut radio.st.lock().unwrap());
+                        });
+                    } else if st.peripherals_cannot_close && !ban {
+                        st.links[i].forgotten = true;
+                        if let Some(tx) = &st.sides[side].events {
+                            let _ = tx.send(BleEvent::LinkDown { link });
+                        }
+                        return;
+                    }
                     Self::teardown(&mut st, i);
                 }
             }
@@ -369,7 +400,8 @@ impl Radio {
     }
 
     /// Links every pair in range where one side scans and the other
-    /// advertises; the scanning side is the central.
+    /// advertises; the scanning side is the central, unless it is leaving
+    /// the other one alone for now.
     fn link_all(st: &mut State) {
         let pairs: Vec<(usize, usize)> = st.in_range.iter().copied().collect();
         for (a, b) in pairs {
@@ -378,25 +410,28 @@ impl Radio {
                     && st.sides[y].started
                     && st.sides[x].adapter
                     && st.sides[y].adapter
+                    && st.sides[x]
+                        .backoff
+                        .get(&y)
+                        .is_none_or(|until| *until <= Instant::now())
+                    && !st.links.iter().any(|l| l.sides == (x, y))
             };
-            let (a, b) = if finds(a, b) {
-                (a, b)
-            } else if finds(b, a) {
-                (b, a)
-            } else {
-                continue;
+            let (a, b, both) = match (finds(a, b), finds(b, a)) {
+                (true, both) => (a, b, both),
+                (false, true) => (b, a, false),
+                (false, false) => continue,
             };
             let ready = !st.sides[a].banned.contains(&b)
                 && !st.sides[b].banned.contains(&a)
                 && !st
                     .links
                     .iter()
-                    .any(|l| l.sides == (a, b) || l.sides == (b, a));
+                    .any(|l| !l.forgotten && (l.sides == (a, b) || l.sides == (b, a)));
             if !ready {
                 continue;
             }
             Self::link(st, a, b);
-            if st.new_address_on_start && st.sides[b].scanning && st.sides[a].started {
+            if st.new_address_on_start && both {
                 // Both scan and advertise: each connects to the other.
                 Self::link(st, b, a);
             }
@@ -451,6 +486,7 @@ impl Radio {
             sides: (a, b),
             ids: (ida, idb),
             alive,
+            forgotten: false,
             mute,
             pipes: (ab, ba),
         });
@@ -841,8 +877,11 @@ async fn a_side_told_a_small_chunk_size_uses_the_one_its_peer_reports() {
     assert_eq!(radio.largest_sent(sb), MAX_CHUNK as usize);
 }
 
+/// Neither recognizes the other: the one that shows no code closes its links
+/// after the recognition timeout, without a ban, and connects again only
+/// after the back-off.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_stranger_is_disconnected_with_a_ban() {
+async fn a_strangers_link_is_closed_and_made_again_only_after_the_back_off() {
     // `alpha` has a member that is away, so it looks for it over
     // Bluetooth; the stranger is busy pairing a device of its own.
     let (radio, a, b, sa, sb) = paired_pair().await;
@@ -854,25 +893,314 @@ async fn a_stranger_is_disconnected_with_a_ban() {
         .create_pairing_ticket(TicketKind::Text)
         .await
         .unwrap();
+    // Each connects to the other. The stranger shows a code, so it keeps
+    // both links; it goes on holding the one it made, which `alpha` can only
+    // forget.
+    radio.new_address_on_start();
+    radio.peripherals_cannot_close();
     radio.set_range(sa, ss, true);
+    wait_both_connected(&radio, sa, ss).await;
 
+    let (up, before) = (Instant::now(), radio.disconnects().len());
+    let closed = || -> Vec<(usize, bool)> {
+        radio.disconnects()[before..]
+            .iter()
+            .map(|(side, _, ban)| (*side, *ban))
+            .collect()
+    };
     assert!(
-        wait_until(Duration::from_secs(5), || radio.link_count(sa, ss) == 1).await,
-        "the radio links the two"
+        wait_until(Duration::from_secs(15), || closed().len() == 2).await,
+        "{:?}",
+        closed()
     );
-    // Neither recognizes the other: whichever reaches the recognition
-    // timeout (10 s) first closes the link with a ban (the same code runs
-    // on both), and the two stay apart.
+    assert!(up.elapsed() >= Duration::from_secs(9), "{:?}", up.elapsed());
+    assert_eq!(closed(), vec![(sa, false); 2]);
+
+    let since = Instant::now();
     assert!(
-        wait_until(Duration::from_secs(15), || radio.banned(sa, ss)
-            || radio.banned(ss, sa))
-        .await,
-        "the link is closed with a ban"
+        wait_until(Duration::from_secs(40), || radio.links_made(sa, ss) == 3).await,
+        "the radio links the two again"
     );
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    assert_eq!(radio.link_count(sa, ss), 0);
+    let apart = since.elapsed();
+    assert!(apart >= Duration::from_secs(27), "{apart:?}");
+    assert_eq!(closed().len(), 2);
     assert_eq!(a.member_count(), 2);
     assert_eq!(stranger.member_count(), 1);
+}
+
+/// No link was closed with a ban.
+fn no_ban(radio: &Radio) {
+    let closed = radio.disconnects();
+    assert!(closed.iter().all(|(_, _, ban)| !ban), "{closed:?}");
+}
+
+/// Waits until each of two sides has connected to the other.
+async fn wait_both_connected(radio: &Radio, a: usize, b: usize) {
+    assert!(
+        wait_until(Duration::from_secs(5), || {
+            let centrals = radio.centrals(a, b);
+            centrals.len() == 2 && centrals.contains(&a) && centrals.contains(&b)
+        })
+        .await,
+        "centrals {:?}",
+        radio.centrals(a, b)
+    );
+}
+
+/// Waits until the radio links two sides that do not know each other and one
+/// of them closes the link (recognition times out after 10 s).
+async fn wait_closed(radio: &Radio, a: usize, b: usize) {
+    let before = radio.disconnects().len();
+    assert!(
+        wait_until(Duration::from_secs(5), || radio.link_count(a, b) > 0).await,
+        "the radio links the two"
+    );
+    assert!(
+        wait_until(Duration::from_secs(20), || radio.disconnects().len()
+            > before)
+        .await,
+        "the link is closed"
+    );
+}
+
+/// `joiner` (side `sj`) uses the code of `host` (side `sh`): the two are
+/// together afterwards. A failure says what the radio saw.
+async fn joins(
+    radio: &Radio,
+    (host, sh): (&Peer, usize),
+    (joiner, sj): (&Peer, usize),
+    code: &str,
+) {
+    let from = Instant::now();
+    let before = radio.links_made(sh, sj);
+    // More than a join waits for a link by itself.
+    let joined = tokio::time::timeout(LONG + Duration::from_secs(30), joiner.pair(code))
+        .await
+        .expect("the pairing ends in time");
+    if let Err(e) = joined {
+        panic!(
+            "pairing failed after {:?}: {e} (code {:?}); host is side {sh}, joiner side {sj}; \
+             links before {before}, since {}; disconnects (side, link, ban) {:?}",
+            from.elapsed(),
+            e.code(),
+            radio.links_made(sh, sj) - before,
+            radio.disconnects(),
+        );
+    }
+    println!(
+        "joined after {:?}, {} links before, {} since",
+        from.elapsed(),
+        before,
+        radio.links_made(sh, sj) - before
+    );
+    synced(&[host, joiner]).await;
+    no_ban(radio);
+}
+
+/// Two new devices next to each other, both with their pairing page open
+/// (each shows a code of its own): one uses the other's code right away,
+/// before their link times out as a stranger's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_devices_that_both_show_a_code_pair_over_bluetooth() {
+    let radio = Arc::new(Radio::default());
+    let host = start("alpha").await;
+    let joiner = start("beta").await;
+    let (sh, sj) = (radio.attach(&host), radio.attach(&joiner));
+    let _own = joiner
+        .create_pairing_ticket(TicketKind::Text)
+        .await
+        .unwrap();
+    let code = host.create_pairing_ticket(TicketKind::Qr).await.unwrap();
+    radio.set_range(sh, sj, true);
+    assert!(wait_until(Duration::from_secs(5), || radio.link_count(sh, sj) == 1).await);
+
+    joins(&radio, (&host, sh), (&joiner, sj), &code).await;
+}
+
+/// Two new devices next to each other, both with their pairing page open
+/// for longer than the recognition timeout: they cannot place each other but
+/// keep their link, and a code used then pairs over it at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_devices_that_showed_codes_for_a_while_pair_over_the_link_they_have() {
+    let radio = Arc::new(Radio::default());
+    let host = start("alpha").await;
+    let joiner = start("beta").await;
+    let (sh, sj) = (radio.attach(&host), radio.attach(&joiner));
+    let _own = joiner
+        .create_pairing_ticket(TicketKind::Text)
+        .await
+        .unwrap();
+    let code = host.create_pairing_ticket(TicketKind::Qr).await.unwrap();
+    radio.set_range(sh, sj, true);
+    tokio::time::sleep(Duration::from_secs(13)).await;
+    assert_eq!(radio.disconnects(), vec![]);
+    assert_eq!(radio.link_count(sh, sj), 1);
+    assert_eq!(radio.links_made(sh, sj), 1);
+
+    let from = Instant::now();
+    joins(&radio, (&host, sh), (&joiner, sj), &code).await;
+    let took = from.elapsed();
+    assert!(took < Duration::from_secs(5), "{took:?}");
+}
+
+/// The codes are withdrawn (the pairing page is closed): the link kept for
+/// them goes at once if nobody was recognized on it in time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_link_kept_while_a_code_is_shown_is_closed_with_the_code() {
+    let radio = Arc::new(Radio::default());
+    let a = start("alpha").await;
+    let b = start("beta").await;
+    let (sa, sb) = (radio.attach(&a), radio.attach(&b));
+    let _a_code = a.create_pairing_ticket(TicketKind::Text).await.unwrap();
+    let _b_code = b.create_pairing_ticket(TicketKind::Text).await.unwrap();
+    radio.set_range(sa, sb, true);
+    tokio::time::sleep(Duration::from_secs(13)).await;
+    assert_eq!(radio.disconnects(), vec![]);
+    assert_eq!(radio.link_count(sa, sb), 1);
+
+    let from = Instant::now();
+    a.node.void_pairing_tickets();
+    assert!(
+        wait_until(Duration::from_secs(5), || !radio.disconnects().is_empty()).await,
+        "the link is closed"
+    );
+    let took = from.elapsed();
+    println!("closed {took:?} after the code was withdrawn");
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    let closed = radio.disconnects();
+    assert!(
+        closed.iter().all(|(side, _, ban)| *side == sa && !ban),
+        "{closed:?}"
+    );
+}
+
+/// A code keeps only links whose handshake went through: one on which the
+/// other side is never heard is closed after the recognition timeout.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_link_without_a_handshake_is_closed_although_a_code_is_shown() {
+    let radio = Arc::new(Radio::default());
+    let a = start("alpha").await;
+    let b = start("beta").await;
+    let (sa, sb) = (radio.attach(&a), radio.attach(&b));
+    let _a_code = a.create_pairing_ticket(TicketKind::Text).await.unwrap();
+    let _b_code = b.create_pairing_ticket(TicketKind::Text).await.unwrap();
+    radio.set_muted(sb, sa, true);
+    radio.set_range(sa, sb, true);
+    assert!(wait_until(Duration::from_secs(5), || radio.link_count(sa, sb) == 1).await);
+    // Which of the two closes it first is open: `a` hears nothing at all,
+    // so `b` gets no AUTH from it.
+    let up = Instant::now();
+    wait_closed(&radio, sa, sb).await;
+    assert!(up.elapsed() >= Duration::from_secs(9), "{:?}", up.elapsed());
+    no_ban(&radio);
+}
+
+/// A device looks for a member that is away when a new device with its
+/// pairing page open comes near: the two cannot place each other, and the
+/// first one, which shows no code, closes their link. Only then it shows
+/// one, and the new device uses it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_met_during_a_search_pairs_over_bluetooth_with_a_later_code() {
+    let (radio, host, away, sh, sa) = paired_pair().await;
+    away.node.shutdown().await;
+    radio.set_range(sh, sa, false);
+    let joiner = start("gamma").await;
+    let sj = radio.attach(&joiner);
+    let _own = joiner
+        .create_pairing_ticket(TicketKind::Text)
+        .await
+        .unwrap();
+    radio.set_range(sh, sj, true);
+    wait_closed(&radio, sh, sj).await;
+    assert_eq!(radio.disconnects().last().unwrap().0, sh);
+
+    let code = host.create_pairing_ticket(TicketKind::Qr).await.unwrap();
+    joins(&radio, (&host, sh), (&joiner, sj), &code).await;
+}
+
+/// Only the host shows a code; the new device next to it has none and no
+/// group, so its Bluetooth is off until it uses the code. However long the
+/// two were in range before, nothing was linked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_without_a_code_of_its_own_pairs_over_bluetooth_after_a_while() {
+    let radio = Arc::new(Radio::default());
+    let host = start("alpha").await;
+    let joiner = start("beta").await;
+    let (sh, sj) = (radio.attach(&host), radio.attach(&joiner));
+    let code = host.create_pairing_ticket(TicketKind::Qr).await.unwrap();
+    radio.set_range(sh, sj, true);
+    tokio::time::sleep(Duration::from_secs(13)).await;
+    assert_eq!(radio.links_made(sh, sj), 0);
+    assert_eq!(radio.disconnects(), vec![]);
+
+    joins(&radio, (&host, sh), (&joiner, sj), &code).await;
+}
+
+/// The longest wait for a link: the two connected to each other, and the
+/// joiner, which looks for a member that is away and has no code of its own,
+/// could not place the host and closed the links. The host still holds the
+/// link it made, so it does not connect again, and the joiner, which uses
+/// the code right after the close, does not for another 30 s.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_join_outlasts_the_back_off_after_the_joiner_closed_its_link() {
+    let (radio, joiner, away, sj, sa) = paired_pair().await;
+    away.node.shutdown().await;
+    radio.set_range(sj, sa, false);
+    let host = start("gamma").await;
+    let sh = radio.attach(&host);
+    let code = host.create_pairing_ticket(TicketKind::Qr).await.unwrap();
+    joins_after_the_back_off(&radio, (&host, sh), (&joiner, sj), sj, async { code }).await;
+}
+
+/// The same the other way round: the host looked for a member and closed the
+/// links, then shows the code.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_join_outlasts_the_back_off_after_the_host_closed_its_link() {
+    let (radio, host, away, sh, sa) = paired_pair().await;
+    away.node.shutdown().await;
+    radio.set_range(sh, sa, false);
+    let joiner = start("gamma").await;
+    let sj = radio.attach(&joiner);
+    let _own = joiner
+        .create_pairing_ticket(TicketKind::Text)
+        .await
+        .unwrap();
+    let code = async { host.create_pairing_ticket(TicketKind::Qr).await.unwrap() };
+    joins_after_the_back_off(&radio, (&host, sh), (&joiner, sj), sh, code).await;
+}
+
+/// Brings the two in range of each other, waits until `closer` has closed
+/// the links both made, and has `joiner` use `code` right after that.
+async fn joins_after_the_back_off(
+    radio: &Radio,
+    (host, sh): (&Peer, usize),
+    (joiner, sj): (&Peer, usize),
+    closer: usize,
+    code: impl std::future::Future<Output = String>,
+) {
+    radio.new_address_on_start();
+    radio.peripherals_cannot_close();
+    let before = radio.disconnects().len();
+    radio.set_range(sh, sj, true);
+    wait_both_connected(radio, sh, sj).await;
+    assert!(
+        wait_until(Duration::from_secs(15), || radio.disconnects().len()
+            == before + 2)
+        .await,
+        "the links are closed"
+    );
+    let closed = radio.disconnects();
+    assert!(
+        closed[before..].iter().all(|(side, _, _)| *side == closer),
+        "{closed:?}"
+    );
+
+    let code = code.await;
+    let from = Instant::now();
+    joins(radio, (host, sh), (joiner, sj), &code).await;
+    // It did have to wait for the back-off.
+    let took = from.elapsed();
+    assert!(took >= Duration::from_secs(27), "{took:?}");
 }
 
 /// Joins `joiner` to `host` with a ticket whose direct addresses are

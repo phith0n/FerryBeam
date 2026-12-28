@@ -418,7 +418,7 @@ async fn a_relay_without_keys_sees_only_ciphertext() {
 //    membership decision of its own: `docs/architecture/membership.md`): its
 //    session ends with the roster that says it is out, it starts over on
 //    its own, and from then on it does not recognize the device that
-//    removed it: a further link is refused with a ban.
+//    removed it: a further link is closed when nobody is recognized on it.
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_removed_device_is_told_and_then_recognizes_nobody() {
@@ -444,14 +444,14 @@ async fn a_removed_device_is_told_and_then_recognizes_nobody() {
         "the removed device closes the link it had"
     );
     // On its own now, it does not recognize the host on a further link:
-    // whichever reaches the 10 s timeout first closes it with a ban.
+    // whichever reaches the 10 s timeout first closes it, without a ban.
     hub.link(sh, 700, false, sg, 800);
     assert!(
         wait_until(Duration::from_secs(15), || {
-            hub.disconnected(sh, 700) == Some(true) || hub.disconnected(sg, 800) == Some(true)
+            hub.disconnected(sh, 700) == Some(false) || hub.disconnected(sg, 800) == Some(false)
         })
         .await,
-        "a further link is refused with a ban"
+        "a further link is closed, without a ban"
     );
     assert_eq!(host.member_count(), 1);
 }
@@ -468,7 +468,7 @@ async fn a_removed_device_is_told_and_then_recognizes_nobody() {
 //    alpha's own ephemeral key from the other link (then both links would
 //    share keys, and alpha's own AUTH copied across would be opened).
 //    alpha refuses a HELLO carrying one of its own ephemeral keys and
-//    closes both links with a ban; its tags name their sender, so even
+//    closes both links; its tags name their sender, so even
 //    carried across they would not pass for the member's.
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -509,6 +509,8 @@ async fn reflection_does_not_make_a_device_recognize_its_member() {
     // ones only, such as AUTH; QUIC packets are dropped).
     let mut copying: HashMap<u32, bool> = HashMap::new();
     let mut big_messages = 0usize;
+    // Sealed messages of any size (the first one would be alpha's AUTH).
+    let mut sealed_messages = 0usize;
     let mut last_switch: Option<bool> = None;
     let mut disconnects = Vec::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(14);
@@ -525,6 +527,9 @@ async fn reflection_does_not_make_a_device_recognize_its_member() {
                 if data[0] != T_CONT {
                     let total = u16::from_be_bytes([data[1], data[2]]) as usize;
                     copying.insert(link, data[0] == T_SEALED && total <= 300);
+                    if data[0] == T_SEALED {
+                        sealed_messages += 1;
+                    }
                     if data[0] == T_SEALED && total > 300 {
                         big_messages += 1;
                     }
@@ -561,10 +566,17 @@ async fn reflection_does_not_make_a_device_recognize_its_member() {
         big_messages, 0,
         "alpha sent packets into the stranger's links"
     );
+    // The links are closed on the reflected HELLO itself, before alpha
+    // has sent anything sealed on them, not by the recognition timeout
+    // some seconds later.
+    assert_eq!(
+        sealed_messages, 0,
+        "alpha went on with the handshake on a reflected link"
+    );
     for l in [L1, L2] {
         assert!(
-            disconnects.contains(&(l, true)),
-            "link {l} not closed with a ban: {disconnects:?}"
+            disconnects.contains(&(l, false)),
+            "link {l} not closed: {disconnects:?}"
         );
     }
     assert_eq!(

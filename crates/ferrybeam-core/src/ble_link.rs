@@ -493,18 +493,6 @@ impl Handshake {
         }
     }
 
-    /// Whether the other side showed the joiner-domain tag of one of
-    /// `tickets` (this device's live tickets): a device pairing with this
-    /// one, not a stranger.
-    pub fn shows_ticket(&self, tickets: &[Zeroizing<[u8; 32]>]) -> bool {
-        let Some(keys) = self.keys.as_ref() else {
-            return false;
-        };
-        tickets
-            .iter()
-            .any(|k| self.peer_sent(&ticket_tag(k, &keys.th, !self.central, false)))
-    }
-
     /// Whether the other side sent anything to recognize it by.
     pub fn has_auth(&self) -> bool {
         !self.peer_tags.is_empty()
@@ -813,8 +801,6 @@ mod tests {
         exchange(&liar, &mut hl, &host, &mut hh);
         hh.on_intro(id(&victim).as_bytes());
         assert_eq!(hh.recognize(&host.recognizer()), None);
-        // It does hold the ticket: not banned as a stranger when it times out.
-        assert!(hh.shows_ticket(&host.tickets));
 
         // Its own id, but without the ticket's tag (it has no ticket).
         let no_ticket = Dev {
@@ -826,7 +812,6 @@ mod tests {
         exchange(&no_ticket, &mut hn, &host, &mut hh);
         hh.on_intro(id(&sj).as_bytes());
         assert_eq!(hh.recognize(&host.recognizer()), None);
-        assert!(!hh.shows_ticket(&host.tickets));
 
         // A host without a live ticket accepts no introduction at all.
         let joiner = Dev {

@@ -121,11 +121,6 @@ impl PairingTicket {
             expires_at_ms: msg.expires_at_ms,
         })
     }
-
-    /// True when the ticket is past its expiry at wall clock `now_ms`.
-    pub fn is_expired(&self, now_ms: u64) -> bool {
-        now_ms >= self.expires_at_ms
-    }
 }
 
 /// Orders candidate addresses for a ticket: private IPv4 first (what a phone
