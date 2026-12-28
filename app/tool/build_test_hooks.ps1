@@ -17,15 +17,20 @@
 # it) ignore all of them. Never hand a hooks build to users.
 # A hooks build never contacts FerryBeam's official relay or server (main.dart
 # starts the core with official_services off): left at its default, the relay
-# is iroh's public one and no server is used.
+# is iroh's public one and no server is used. With -DevServer and -DevRelay (both)
+# the hooks builds treat that private stack as the official service instead.
 #
 # Note: a Flutter *debug* build also builds the Rust core in debug (cargokit
 # passes --release only for release/profile), so the default Windows hooks
 # build is much slower at moving bytes than a release build.
 #
 #   powershell -File tool\build_test_hooks.ps1 [-SkipWindows] [-SkipAndroid] [-WindowsRelease]
-param([switch]$SkipWindows, [switch]$SkipAndroid, [switch]$WindowsRelease)
+#              [-DevServer <url> -DevRelay <url>]
+param([switch]$SkipWindows, [switch]$SkipAndroid, [switch]$WindowsRelease, [string]$DevServer, [string]$DevRelay)
 $ErrorActionPreference = 'Stop'
+if ([bool]$DevServer -ne [bool]$DevRelay) { throw '-DevServer and -DevRelay go together' }
+$hooks = @('--dart-define=FB_TEST_HOOKS=true')
+if ($DevServer) { $hooks += "--dart-define=FB_DEV_SERVER=$DevServer", "--dart-define=FB_DEV_RELAY=$DevRelay" }
 $app = (Resolve-Path "$PSScriptRoot\..").Path
 Set-Location $app
 $out = Join-Path $app 'build\hooks'
@@ -41,14 +46,14 @@ function Get-ApkPackage([string]$Path) {
 }
 
 if (-not $SkipWindows) {
-  flutter build windows --debug --dart-define=FB_TEST_HOOKS=true
+  flutter build windows --debug @hooks
   if ($LASTEXITCODE -ne 0) { throw 'Windows build failed' }
   $dst = Join-Path $out 'windows'
   if (Test-Path $dst) { Remove-Item -Recurse -Force $dst }
   Copy-Item -Recurse (Join-Path $app 'build\windows\x64\runner\Debug') $dst
   Write-Host "Windows (hooks): $dst\ferrybeam.exe"
   if ($WindowsRelease) {
-    flutter build windows --release --dart-define=FB_TEST_HOOKS=true
+    flutter build windows --release @hooks
     if ($LASTEXITCODE -ne 0) { throw 'Windows release build failed' }
     $dst = Join-Path $out 'windows-release'
     if (Test-Path $dst) { Remove-Item -Recurse -Force $dst }
@@ -62,7 +67,7 @@ if (-not $SkipAndroid) {
   $pkg = Get-ApkPackage $apk
   if ($pkg -ne 'app.ferrybeam') { throw "the build without hooks is $pkg, expected app.ferrybeam" }
   Copy-Item -Force $apk (Join-Path $out 'app-release-default.apk')
-  flutter build apk --release --target-platform android-arm64 --dart-define=FB_TEST_HOOKS=true
+  flutter build apk --release --target-platform android-arm64 @hooks
   if ($LASTEXITCODE -ne 0) { throw 'Android build failed' }
   $pkg = Get-ApkPackage $apk
   if ($pkg -ne 'app.ferrybeam.dev') { throw "the hooks build is $pkg, expected app.ferrybeam.dev" }

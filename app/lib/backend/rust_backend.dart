@@ -21,6 +21,8 @@ import 'rust_mapping.dart';
 class RustBackend implements FerryBeamBackend {
   RustBackend({
     required this.officialServices,
+    this.officialRelay,
+    this.officialServer,
     this.keyEncryptionKey,
     this.enableMdns = true,
     this.enableBle = false,
@@ -40,6 +42,11 @@ class RustBackend implements FerryBeamBackend {
   /// the relay left at its default then means iroh's public relays, and no
   /// server is used.
   final bool officialServices;
+
+  /// `NodeConfig::official_relay` / `official_server`: a private stack in
+  /// place of FerryBeam's own; null = FerryBeam's.
+  final String? officialRelay;
+  final String? officialServer;
 
   /// Extra `target=level` log directives (e.g. `iroh=debug`). The log is
   /// always kept in `<data dir>/logs/` ([readLog]).
@@ -85,6 +92,8 @@ class RustBackend implements FerryBeamBackend {
           enableMdns: enableMdns,
           logDirectives: logDirectives,
           officialServices: officialServices,
+          officialRelay: officialRelay,
+          officialServer: officialServer,
           enableBle: enableBle,
           sharedRelayFileCap: relayFileLimit.maxBytes(ServerMode.official),
         ),

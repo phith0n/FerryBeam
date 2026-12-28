@@ -71,6 +71,10 @@ pub struct FbConfig {
     /// `NodeConfig::official_services`: `false` in builds with test hooks,
     /// which must never touch FerryBeam's official relay or server.
     pub official_services: bool,
+    /// `NodeConfig::official_relay` / `official_server`: a private stack
+    /// that stands in for the official one (test hooks only).
+    pub official_relay: Option<String>,
+    pub official_server: Option<String>,
     /// `NodeConfig::enable_ble`: Bluetooth links are used once the platform
     /// attaches its driver (`FbNode::ble_attach`).
     pub enable_ble: bool,
@@ -778,6 +782,8 @@ impl FbNode {
         // permission prompt at first launch, before anything is paired.
         cfg.enable_portmapper = !cfg!(target_os = "ios");
         cfg.official_services = config.official_services;
+        cfg.official_relay = config.official_relay;
+        cfg.official_server = config.official_server;
         cfg.enable_ble = config.enable_ble;
         // Only a value replaces the core's default cap; absent keeps it.
         if let Some(cap) = config.shared_relay_file_cap {

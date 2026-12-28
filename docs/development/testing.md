@@ -371,11 +371,13 @@ without touching its data, keys or single-instance lock:
 | Windows | "FerryBeam Dev" (amber icon; same `ferrybeam.exe` name) | The runner's `FB_TEST_HOOKS` macro gives it its own single-instance mutex, window title, tray tooltip, start-with-Windows entry, icon and version-info name, and Dart its own data directory `%LOCALAPPDATA%\FerryBeam-dev`, so it runs next to an installed FerryBeam. Several hooks instances can run side by side only with `--data-dir`. |
 | Linux | `app.ferrybeam.dev` ("FerryBeam Dev", amber icon; same `ferrybeam` program name) | `linux/CMakeLists.txt` switches the application ID (single instance, autostart file, icon) and defines the runner's `FB_TEST_HOOKS` macro; Dart uses the data directory `~/.local/share/app.ferrybeam.dev`. Several hooks instances can run side by side only with `--data-dir`. Built with `flutter build linux --dart-define=FB_TEST_HOOKS=true`. |
 
-Hooks builds never use the official relay or server. **Never give a hooks build to users.**
+Hooks builds never use the official relay or server. `build_test_hooks.ps1 -DevServer <url> -DevRelay <url>` builds
+them with a private stack in place of the official service (for example to try FerryBeam Plus).
+**Never give a hooks build to users.**
 
 | Script | Host | Produces (under `app/build/hooks/`) |
 |---|---|---|
-| `app/tool/build_test_hooks.ps1 [-SkipWindows] [-SkipAndroid] [-WindowsRelease]` | Windows | `windows/ferrybeam.exe` (debug, hooks), `windows-release/ferrybeam.exe` (release, hooks; for speed tests), `app-release-hooks.apk` (`app.ferrybeam.dev`), `app-release-default.apk` (`app.ferrybeam`, no hooks). Checks each APK's package name with `aapt2`. |
+| `app/tool/build_test_hooks.ps1 [-SkipWindows] [-SkipAndroid] [-WindowsRelease] [-DevServer <url> -DevRelay <url>]` | Windows | `windows/ferrybeam.exe` (debug, hooks), `windows-release/ferrybeam.exe` (release, hooks; for speed tests), `app-release-hooks.apk` (`app.ferrybeam.dev`), `app-release-default.apk` (`app.ferrybeam`, no hooks). Checks each APK's package name with `aapt2`. |
 | `app/tool/build_test_hooks.sh [--hooks-only\|--default-only]` | macOS / Linux | The two APKs, as above. Sources `scripts/env-macos.sh` on macOS and first checks that cargokit's Dart build tool can run. |
 | `app/tool/build_test_hooks_macos.sh [--skip-hooks] [--skip-default]` | macOS | `macos/FerryBeam.app` (dev flavour, hooks) and `macos-default/FerryBeam.app` (no hooks); verifies signatures and that the default build contains no hook strings. |
 | `app/tool/build_test_hooks_ios.sh [--skip-hooks] [--skip-default]` | macOS | `ios/Runner.app` (dev flavour, hooks) and `ios-default/Runner.app`; checks bundle IDs, hook strings and signatures and prints entitlements. Devices must be in the team's development provisioning profile. |

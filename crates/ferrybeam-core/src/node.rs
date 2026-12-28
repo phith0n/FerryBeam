@@ -195,9 +195,11 @@ impl Inner {
         if let Some(url) = &self.cfg.test.server_url {
             return Some(url.clone());
         }
-        self.cfg
-            .official_services
-            .then(|| crate::config::OFFICIAL_SERVER.to_string())
+        if !self.cfg.official_services {
+            return None;
+        }
+        let url = self.cfg.official_server.as_deref();
+        Some(url.unwrap_or(crate::config::OFFICIAL_SERVER).to_string())
     }
 
     pub fn net(&self) -> Option<Arc<Net>> {

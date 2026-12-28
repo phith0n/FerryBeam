@@ -174,6 +174,7 @@ there. What differs from the sections above:
 | `device_name` | `String` | — | Name used when the identity is first created; ignored later (use `rename`). Empty: the first 8 hex digits of the device ID. |
 | `platform` | `Platform` | — | Platform of this device. |
 | `official_services` | `bool` | `true` | An unset relay or server setting means the official relay / server. `false` (tests, development) makes an unset relay mean iroh's public relays and an unset server mean no server. Explicit settings apply either way. |
+| `official_relay`, `official_server` | `Option<String>` | `None` | Addresses used in place of `OFFICIAL_RELAY` / `OFFICIAL_SERVER` while `official_services` is on (development with a private stack). |
 | `key_protector` | `Arc<dyn KeyProtector>` | `PlainKeyProtector` | Protects the secret key at rest ([section 8](#8-keyprotector)). |
 | `offline_delivery` | `Option<Arc<dyn OfflineDelivery>>` | `None` | `None` = the built-in server client. `Some` replaces it with a custom transport ([section 9](#9-offline-delivery)). |
 | `initial_relay_policy` | `Option<RelayPolicy>` | `None` (= `Default`) | Relay policy used while none is stored. |

@@ -2988,6 +2988,8 @@ impl SseDecode for crate::api::node::FbConfig {
         let mut var_enableMdns = <bool>::sse_decode(deserializer);
         let mut var_logDirectives = <Option<String>>::sse_decode(deserializer);
         let mut var_officialServices = <bool>::sse_decode(deserializer);
+        let mut var_officialRelay = <Option<String>>::sse_decode(deserializer);
+        let mut var_officialServer = <Option<String>>::sse_decode(deserializer);
         let mut var_enableBle = <bool>::sse_decode(deserializer);
         let mut var_sharedRelayFileCap = <Option<i64>>::sse_decode(deserializer);
         return crate::api::node::FbConfig {
@@ -2998,6 +3000,8 @@ impl SseDecode for crate::api::node::FbConfig {
             enable_mdns: var_enableMdns,
             log_directives: var_logDirectives,
             official_services: var_officialServices,
+            official_relay: var_officialRelay,
+            official_server: var_officialServer,
             enable_ble: var_enableBle,
             shared_relay_file_cap: var_sharedRelayFileCap,
         };
@@ -4041,6 +4045,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::node::FbConfig {
             self.enable_mdns.into_into_dart().into_dart(),
             self.log_directives.into_into_dart().into_dart(),
             self.official_services.into_into_dart().into_dart(),
+            self.official_relay.into_into_dart().into_dart(),
+            self.official_server.into_into_dart().into_dart(),
             self.enable_ble.into_into_dart().into_dart(),
             self.shared_relay_file_cap.into_into_dart().into_dart(),
         ]
@@ -4728,6 +4734,8 @@ impl SseEncode for crate::api::node::FbConfig {
         <bool>::sse_encode(self.enable_mdns, serializer);
         <Option<String>>::sse_encode(self.log_directives, serializer);
         <bool>::sse_encode(self.official_services, serializer);
+        <Option<String>>::sse_encode(self.official_relay, serializer);
+        <Option<String>>::sse_encode(self.official_server, serializer);
         <bool>::sse_encode(self.enable_ble, serializer);
         <Option<i64>>::sse_encode(self.shared_relay_file_cap, serializer);
     }

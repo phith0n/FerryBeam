@@ -37,6 +37,11 @@ pub struct NodeConfig {
     /// relay setting then means iroh's public relays and an unset server
     /// setting means no server. Explicit settings apply either way.
     pub official_services: bool,
+    /// Address used in place of [`OFFICIAL_RELAY`] while `official_services`
+    /// is on (development with a private stack). `None` = FerryBeam's own.
+    pub official_relay: Option<String>,
+    /// The same for [`OFFICIAL_SERVER`].
+    pub official_server: Option<String>,
     /// Protects the device secret key at rest.
     pub key_protector: Arc<dyn KeyProtector>,
     /// Custom offline delivery implementation (tests, experiments). `None`
@@ -84,6 +89,8 @@ impl NodeConfig {
             device_name: device_name.into(),
             platform,
             official_services: true,
+            official_relay: None,
+            official_server: None,
             key_protector: Arc::new(PlainKeyProtector),
             offline_delivery: None,
             initial_relay_policy: None,
@@ -105,6 +112,8 @@ impl fmt::Debug for NodeConfig {
             .field("device_name", &self.device_name)
             .field("platform", &self.platform)
             .field("official_services", &self.official_services)
+            .field("official_relay", &self.official_relay)
+            .field("official_server", &self.official_server)
             .field("enable_mdns", &self.enable_mdns)
             .field("enable_portmapper", &self.enable_portmapper)
             .field("enable_ble", &self.enable_ble)

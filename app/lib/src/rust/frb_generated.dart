@@ -2427,8 +2427,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FbConfig dco_decode_fb_config(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return FbConfig(
       dataDir: dco_decode_String(arr[0]),
       deviceName: dco_decode_String(arr[1]),
@@ -2437,8 +2437,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       enableMdns: dco_decode_bool(arr[4]),
       logDirectives: dco_decode_opt_String(arr[5]),
       officialServices: dco_decode_bool(arr[6]),
-      enableBle: dco_decode_bool(arr[7]),
-      sharedRelayFileCap: dco_decode_opt_box_autoadd_i_64(arr[8]),
+      officialRelay: dco_decode_opt_String(arr[7]),
+      officialServer: dco_decode_opt_String(arr[8]),
+      enableBle: dco_decode_bool(arr[9]),
+      sharedRelayFileCap: dco_decode_opt_box_autoadd_i_64(arr[10]),
     );
   }
 
@@ -3226,6 +3228,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_enableMdns = sse_decode_bool(deserializer);
     var var_logDirectives = sse_decode_opt_String(deserializer);
     var var_officialServices = sse_decode_bool(deserializer);
+    var var_officialRelay = sse_decode_opt_String(deserializer);
+    var var_officialServer = sse_decode_opt_String(deserializer);
     var var_enableBle = sse_decode_bool(deserializer);
     var var_sharedRelayFileCap = sse_decode_opt_box_autoadd_i_64(deserializer);
     return FbConfig(
@@ -3236,6 +3240,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       enableMdns: var_enableMdns,
       logDirectives: var_logDirectives,
       officialServices: var_officialServices,
+      officialRelay: var_officialRelay,
+      officialServer: var_officialServer,
       enableBle: var_enableBle,
       sharedRelayFileCap: var_sharedRelayFileCap,
     );
@@ -4246,6 +4252,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.enableMdns, serializer);
     sse_encode_opt_String(self.logDirectives, serializer);
     sse_encode_bool(self.officialServices, serializer);
+    sse_encode_opt_String(self.officialRelay, serializer);
+    sse_encode_opt_String(self.officialServer, serializer);
     sse_encode_bool(self.enableBle, serializer);
     sse_encode_opt_box_autoadd_i_64(self.sharedRelayFileCap, serializer);
   }

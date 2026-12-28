@@ -314,6 +314,11 @@ class FbConfig {
   /// which must never touch FerryBeam's official relay or server.
   final bool officialServices;
 
+  /// `NodeConfig::official_relay` / `official_server`: a private stack
+  /// that stands in for the official one (test hooks only).
+  final String? officialRelay;
+  final String? officialServer;
+
   /// `NodeConfig::enable_ble`: Bluetooth links are used once the platform
   /// attaches its driver (`FbNode::ble_attach`).
   final bool enableBle;
@@ -331,6 +336,8 @@ class FbConfig {
     required this.enableMdns,
     this.logDirectives,
     required this.officialServices,
+    this.officialRelay,
+    this.officialServer,
     required this.enableBle,
     this.sharedRelayFileCap,
   });
@@ -344,6 +351,8 @@ class FbConfig {
       enableMdns.hashCode ^
       logDirectives.hashCode ^
       officialServices.hashCode ^
+      officialRelay.hashCode ^
+      officialServer.hashCode ^
       enableBle.hashCode ^
       sharedRelayFileCap.hashCode;
 
@@ -359,6 +368,8 @@ class FbConfig {
           enableMdns == other.enableMdns &&
           logDirectives == other.logDirectives &&
           officialServices == other.officialServices &&
+          officialRelay == other.officialRelay &&
+          officialServer == other.officialServer &&
           enableBle == other.enableBle &&
           sharedRelayFileCap == other.sharedRelayFileCap;
 }
