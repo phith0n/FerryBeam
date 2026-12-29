@@ -144,8 +144,7 @@ derivation context string (`"ferrybeam ble link v2 ..."`).
 
 1. **HELLO.** Each side sends `HELLO{2, ephemeral public key, max_chunk}` with a fresh ephemeral key per link.
    If the peer's ephemeral key equals any ephemeral key this device used on its last 64 links (including the
-   current one), someone is reflecting this device's messages between links, and the link is closed at once with
-   a ban.
+   current one), someone is reflecting this device's messages between links, and the link is closed at once.
 2. **Keys.** `shared = X25519(own ephemeral secret, peer ephemeral public)`; an all-zero result (a low-order
    point) voids the link. `th = derive_key("…transcript", central ephemeral ‖ peripheral ephemeral)`. The
    central-to-peripheral key is `derive_key("…key central-to-peripheral", shared ‖ th)`; the other direction uses
@@ -177,14 +176,14 @@ derivation context string (`"ferrybeam ble link v2 ..."`).
    treats the host as a candidate, so it sends that tag). A link recognized through `INTRO` is kept for the
    length of a pairing (pairing response timeout + 60 s); after that it is closed (without a ban) unless the
    device has become a candidate.
-6. **Timeout.** A link not recognized within 10 seconds is closed; both sides enforce this. Whether the close
-   carries a ban depends on how far the handshake got:
-   - The peer's `HELLO` and `AUTH` arrived and decrypted, no tag matched and no joiner tag for one of this
-     device's tickets was shown: it is somebody else's device. `Disconnect{ban: true}`; the native layer does
-     not connect to that advertiser for 10 minutes.
-   - No `HELLO`, no (decryptable) `AUTH`, or a ticket shown without an `INTRO`: more likely a failing link or
-     device. `ban: false`; the native layer backs off for 30 seconds.
-   - A link that reflected this device's own ephemeral key (step 1) is banned immediately.
+6. **Timeout.** A link not recognized within 10 seconds is closed, however far the handshake got; both sides
+   enforce this. The native layer backs off for 30 seconds. The core never asks for a ban, here or anywhere else
+   (`ban: false`): a ban is keyed on a Bluetooth address, which does not stop anyone who means harm and can keep
+   one of the user's own devices away.
+   While this device shows a pairing code or a join is in progress, the timeout does not apply to a link whose
+   handshake is complete (`HELLO` and `AUTH` received): only the code, once used, tells whether the device behind
+   the link is the one being paired. Such a link is closed when neither holds any more. A link without a complete
+   handshake is closed after 10 seconds in any case.
 7. **Candidates** are every device the device roster has a record of, present or removed, plus the host of a
    join in progress. The Bluetooth layer makes **no membership decisions**: once a link is recognized, the
    normal connection protocol runs over it, and the roster exchange at the start of that connection decides
@@ -254,6 +253,8 @@ and path selector).
 - While joining, the ticket's host is registered as a candidate. As soon as Bluetooth recognizes the host, the
   joiner dials it with a Bluetooth-only address in parallel with the other dial attempts; whichever succeeds
   first wins. A ticket without any reachable address is not reported as unreachable while Bluetooth is available.
+  The join waits for Bluetooth 25 seconds longer than the dial timeout (20 s), so that it outlasts the native
+  layer's 30-second backoff after a link to the host was closed.
 - Two devices often connect in both directions. When a second recognized link to the same device appears, both
   sides keep the link whose central is the device with the smaller device ID and close the other
   (`ban: false`); each side knows both IDs and its own role, so both pick the same link. If both links have the
@@ -361,7 +362,8 @@ link in flight, section 8.3).
 | Send window per link | 16 chunks | `ble_mgr.rs` `WINDOW` |
 | Packet queue per link | 48 | `MAX_QUEUED_PACKETS` |
 | Receive queue | 256 packets | `RX_QUEUE` |
-| Recognition timeout | 10 s | `RECOGNIZE_TIMEOUT` |
+| Recognition timeout (section 4, step 6) | 10 s | `RECOGNIZE_TIMEOUT` |
+| Wait of a join for Bluetooth | dial timeout + 25 s | `pair.rs` `BLE_JOIN_EXTRA` |
 | Unused-link timeout | 120 s | `UNUSED_LINK_AFTER` |
 | Own ephemeral keys remembered | 64 | `OWN_EPHEMERALS` |
 | Tags per `AUTH` / kept per link | 64 / 256 | `ble_link.rs` `MAX_TAGS` / `MAX_PEER_TAGS` |
@@ -422,7 +424,7 @@ Method channel `app.ferrybeam/ble`, standard codec.
 | `stop` | — | null | Stop advertising and scanning; existing links stay. Idempotent. |
 | `reset` | — | null | Stop advertising and scanning, close and forget every link, clear bans and backoffs. No `linkDown` needed. |
 | `send` | `{link: int, data: Uint8List}` | null | Queue one chunk. |
-| `disconnect` | `{link: int, ban: bool}` | null | Close the link; with `ban`, do not connect to that advertiser for 10 minutes. |
+| `disconnect` | `{link: int, ban: bool}` | null | Close the link; with `ban`, do not connect to that advertiser for 10 minutes. The core always sends `ban: false` (section 4, step 6). |
 
 ### 8.2 Native → Dart (always on the platform main thread)
 
@@ -453,7 +455,8 @@ Method channel `app.ferrybeam/ble`, standard codec.
 - **Peripheral:** publish the service of section 3.1 and advertise. When a central subscribes to TX, report
   `linkUp{central: false}` with `maxChunk` = the connection's current MTU minus 3 (20 if no exchange happened).
   When it unsubscribes or disconnects, report `linkDown`. At most 8 peripheral links; this limit is separate from
-  the central one so strangers connecting in cannot stop a device from connecting out. Linux registers the
+  the central one so strangers connecting in cannot stop a device from connecting out. Someone else's FerryBeam
+  device nearby can hold one of the links while the pairing page is open (section 4, step 6). Linux registers the
   service again in the few cases where BlueZ would otherwise not let a central link again (section 8.5);
   advertising goes on meanwhile.
 - **Data:** a central receives TX notifications and writes RX (without response); a peripheral receives RX
@@ -466,7 +469,7 @@ Method channel `app.ferrybeam/ble`, standard codec.
   drops unexpectedly (supervision timeout, peer disconnect) is reconnected as soon as it is seen again.
 - `ban` is best effort: it is keyed on the Bluetooth address, which the system rotates (about every 15 minutes),
   and a peer may connect in from an address other than the one it advertises. The real gate is the core's
-  handshake; the ban only avoids pointless connections.
+  handshake. The native layers implement `ban` although the core always sends `false`.
 - `maxChunk` is fixed at `linkUp`. A central must therefore negotiate the MTU before subscribing (Apple platforms
   negotiate on their own at connection time). On Windows and Apple platforms, a peripheral whose central
   subscribes while the MTU is still the default waits up to 1 second for a larger MTU before reporting `linkUp`,
@@ -476,7 +479,8 @@ Method channel `app.ferrybeam/ble`, standard codec.
 - On Linux a peripheral drops a central by disconnecting the device. On Windows and Apple platforms a
   peripheral cannot drop a connected central. There `disconnect` abandons the
   link: it reports `linkDown` and ignores that central's data until it unsubscribes (and for 10 minutes on
-  resubscription with `ban`). The other side closes the link through its own recognition timeout.
+  resubscription with `ban`). The other side closes the link through its own recognition timeout, or, while it
+  shows a pairing code or joins, once that is over (section 4, step 6).
 - On Windows, `GattServiceProvider.StopAdvertising` also withdraws the service, which immediately breaks
   connected centrals. So on Windows `stop` only stops scanning while peripheral links exist, and advertising
   stops when the last of them ends. `start` leaves advertising alone if it is already on (restarting it changes
@@ -588,8 +592,8 @@ device's connection is not closed or removed when a link or connection attempt t
 connection would fail a pairing that usually completes within about a second, and the phone would ask its user
 again. When the pairing has ended, the connection is dealt with as section 8.4 says: a device whose pairing the
 agent let through counts as a member's from the yes on, so once paired and without a link it is disconnected.
-If the pairing did not complete, the address is banned for 10 minutes like a link the
-core closed with a ban, so that FerryBeam's own connections do not make the phone ask again and again (the other
+If the pairing did not complete, the native layer itself bans the address for 10 minutes, in both
+directions, so that FerryBeam's own connections do not make the phone ask again and again (the other
 device's user declined, or let the request run out) — but not when FerryBeam itself ended a link with the device
 (the core closed it) or gave up an outgoing set-up with it by its time limit meanwhile, and not when a `reset` or
 the adapter's loss came in between. The log says `paired`, `pairing did not complete; leaving the device alone
@@ -676,8 +680,8 @@ that attempt and tries again.
 - `ble_mgr` unit tests: the scan schedule and the search decisions.
 - `tests/ble.rs`: nodes wired through an in-memory "radio" (244-byte chunks, about 100 KB/s each way, links can
   be cut, adapters switched off) with no IP transport: pairing and transfer over Bluetooth only, resuming after a
-  link drop, a stranger banned after about 10 s, simultaneous links reduced to one, chunk size negotiation, the
-  scan schedule as seen by the driver.
+  link drop, a stranger's link closed after about 10 s and kept while a code is shown, pairing right after such
+  a close, simultaneous links reduced to one, chunk size negotiation, the scan schedule as seen by the driver.
 - `tests/review_ble.rs`: regression tests for the security properties of section 4.1.
 - Dart: `app/test/ble_bridge_test.dart` (mapping in both directions, silent without a native side).
 - Linux native layer: unit tests in `app/rust/src/ble_linux.rs` (link bookkeeping, limits, backoff and ban
@@ -698,8 +702,8 @@ its chunks until its central's first write, reading the socket type
     apart.
   - BlueZ up to 5.66 (Ubuntu 22.04 has 5.64, Debian 12 has 5.66) has one write socket and one notify socket
     per characteristic for all centrals: a second central gets no link of its own, and what it writes arrives
-    in the first one's link. A stranger nearby can use that to break a real device's link and, by writing
-    back a `HELLO` of this computer, have it banned for ten minutes (section 4, step 1).
+    in the first one's link. A stranger nearby can use that to break a real device's link, for example by
+    writing back a `HELLO` of this computer, which gets the link closed (section 4, step 1).
 
   Content stays sealed in both cases; the damage is to the Bluetooth path. Links where the Linux computer is
   the central are not affected. The version rules come from reading BlueZ's sources, not from trying those
@@ -784,7 +788,7 @@ connect again). BlueZ 5.72 to 5.87 also closes the first subscriber's notify
     not yet subscribed), or that subscribes during the 250 milliseconds the service is away, fails that attempt
     and tries again later. A paired central is in that position whenever it connects right after another
     paired device's link ended.
-  - A paired central that FerryBeam refused while it was banned (10 minutes after a failed handshake) has its
+  - A paired central that FerryBeam refused while it was banned (for 10 minutes, section 8.5) has its
     next subscription swallowed after the ban as well, until the service is registered again for another
     reason.
   - Every re-registration makes BlueZ send "Service Changed" to paired devices (section 8.5). An iPhone that

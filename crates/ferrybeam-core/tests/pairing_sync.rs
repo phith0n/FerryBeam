@@ -125,8 +125,8 @@ async fn declined_expired_reused_and_malformed_tickets() {
 
     // A forged secret is refused. Guesses aimed at a ticket (they share
     // its first bytes, i.e. come from somebody who saw part of it) void
-    // that ticket after five; a device that keeps guessing is refused for
-    // a while. (Review finding D.)
+    // that ticket after five. Nothing is held against the device that
+    // guessed: its next secret is checked like anybody's.
     let guesser = Peer::start("epsilon", Opts::relay(&relay)).await;
     let good = a.create_pairing_ticket(TicketKind::Text).await.unwrap();
     let mut aimed = ferrybeam_core::ticket::PairingTicket::decode(&good).unwrap();
@@ -150,10 +150,12 @@ async fn declined_expired_reused_and_malformed_tickets() {
         let r = guesser.pair(&random).await;
         assert!(matches!(r, Err(Error::TicketRefused)), "{r:?}");
     }
-    // The guesser is now refused even with a real ticket.
+    // After all those wrong secrets the same device comes with a real
+    // ticket: it is not refused, the host's user is asked (and declines
+    // here).
     let real = a.create_pairing_ticket(TicketKind::Text).await.unwrap();
-    let blocked = answering(&a.node, true, guesser.pair(&real)).await;
-    assert!(matches!(blocked, Err(Error::TicketRefused)), "{blocked:?}");
+    let asked = answering(&a.node, false, guesser.pair(&real)).await;
+    assert!(matches!(asked, Err(Error::PairingRejected)), "{asked:?}");
     assert_eq!(a.member_count(), 2);
 
     // Nobody answers: the request times out on both sides.
@@ -185,7 +187,12 @@ async fn declined_expired_reused_and_malformed_tickets() {
     assert!(matches!(b.pair(&expired).await, Err(Error::TicketExpired)));
 
     // After all that, a normal pairing still works, with the ticket the
-    // random guesses were made against.
+    // random guesses were made against. To the device that uses it the
+    // ticket looks long expired (as it does when that device's clock is
+    // ahead): whether it has expired is for the device that made it to say.
+    let mut aged = ferrybeam_core::ticket::PairingTicket::decode(&kept).unwrap();
+    aged.expires_at_ms = 1;
+    let kept = aged.encode();
     answering(&a.node, true, b.pair(&kept)).await.unwrap();
     synced(&[&a, &b]).await;
     assert_eq!(a.member_count(), 3);

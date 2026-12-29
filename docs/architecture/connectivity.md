@@ -62,8 +62,8 @@ adds the direct addresses only after 5 s (or as soon as the relay attempt fails)
 the QUIC handshake continues only on the path whose packet arrives first, and a direct address that reaches the host
 but cannot be answered on (for example from an office network into a guest Wi-Fi) would otherwise stall the handshake
 although the relay works. A device that has just come online and is not yet connected to its own relay waits up to
-30 s for it before giving up on the relay path. Bluetooth is tried at the same time; the first connection that
-succeeds is used.
+30 s for it before giving up on the relay path. Bluetooth is tried at the same time, but for 25 s longer
+([bluetooth.md](bluetooth.md#52-dialing-and-one-link-per-pair)); the first connection that succeeds is used.
 
 Regular sessions do not use this head start: both sides dial, so if one direction is stuck on a one-way address, the
 other direction connects.

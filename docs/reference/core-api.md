@@ -516,15 +516,14 @@ closed. A pairing already under way continues.
 `async fn pair(&self, ticket: &str) -> Result<()>` — pairs with the device that issued `ticket`: connects, presents
 the secret and this device's roster, receives the other roster, and both record each other as present. Returns once
 this device has stored the result; when the other side asks its user, it returns after the answer. On success both
-devices emit `paired`. Expiry is judged by the issuing device's clock; locally the call refuses only tickets that
-expired more than 10 minutes ago. Errors:
+devices emit `paired`. Only the issuing device judges, by its own clock, whether the ticket has expired. Errors:
 
 | Code | Meaning |
 |---|---|
 | `invalid_ticket` | Not a ticket. |
-| `ticket_expired` | The ticket has expired. |
+| `ticket_expired` | The ticket expired, at most 10 minutes ago (after that: `ticket_refused`). |
 | `invalid_argument` | The ticket was created by this device. |
-| `ticket_refused` | The other device does not accept it: wrong secret, already used, or voided (its page was closed). |
+| `ticket_refused` | The other device does not accept it: wrong secret, already used, voided (its page was closed), or expired long ago. |
 | `pairing_rejected` | The other device's user declined. |
 | `pairing_timeout` | Nobody answered within `pairing_response_timeout`. |
 | `pairing_busy` | One of the two devices is busy with another pairing. Nothing changed; retry shortly, the ticket is still valid. |
@@ -717,7 +716,7 @@ pub enum BleCommand {
     Start { scan: bool },                 // advertise; with scan, also scan and connect. Idempotent
     Stop,                                 // stop advertising and scanning; links stay. Idempotent
     Send { link: u32, data: Vec<u8> },    // queue one chunk (at most the link's max_chunk)
-    Disconnect { link: u32, ban: bool },  // close; with ban, avoid that advertiser for ten minutes
+    Disconnect { link: u32, ban: bool },  // close; ban (avoid that advertiser for ten minutes) is always false
 }
 
 pub enum BleEvent {

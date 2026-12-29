@@ -49,7 +49,7 @@ pub(crate) const BLE_TRANSPORT_ID: u64 = 0x4642_4c45;
 const WINDOW: u32 = 16;
 /// Packets a link queues; more are dropped (QUIC slows down).
 const MAX_QUEUED_PACKETS: usize = 48;
-/// A link whose device is not recognized by then is closed with a ban.
+/// A link whose device is not recognized by then is closed.
 const RECOGNIZE_TIMEOUT: Duration = Duration::from_secs(10);
 /// A device whose session has used another path for this long loses its
 /// Bluetooth links.
@@ -441,9 +441,12 @@ impl State {
         }
     }
 
-    fn drop_link(&mut self, link: u32, ban: bool, cmds: &mut Vec<BleCommand>) {
+    /// Forgets a link and has the platform close it. Never with a ban: a
+    /// ban is keyed on a Bluetooth address, which stops nobody who means
+    /// harm and can keep one of this user's own devices away.
+    fn drop_link(&mut self, link: u32, cmds: &mut Vec<BleCommand>) {
         if self.links.remove(&link).is_some() {
-            cmds.push(BleCommand::Disconnect { link, ban });
+            cmds.push(BleCommand::Disconnect { link, ban: false });
         }
     }
 
@@ -542,7 +545,7 @@ impl State {
         links.sort_by(|a, b| b.1.cmp(&a.1).then(a.2.cmp(&b.2)).then(a.0.cmp(&b.0)));
         for (id, _, _) in links.into_iter().skip(1) {
             debug!(peer = %device.short(), link = id, "second bluetooth link to the device; closing it");
-            self.drop_link(id, false, cmds);
+            self.drop_link(id, cmds);
         }
     }
 
@@ -764,7 +767,7 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
                             link,
                             "bluetooth link sent back this device's own key; closing it"
                         );
-                        st.drop_link(link, true, &mut cmds);
+                        st.drop_link(link, &mut cmds);
                         st.send(cmds);
                         return;
                     }
@@ -934,7 +937,7 @@ pub(crate) fn refresh(inner: &Inner) {
             link = id,
             "bluetooth link of a device the roster does not have"
         );
-        st.drop_link(id, false, &mut cmds);
+        st.drop_link(id, &mut cmds);
     }
     st.candidates = cands;
     st.tickets = tickets;
@@ -1038,34 +1041,37 @@ pub(crate) fn evaluate(inner: &Inner) {
             Radio::On { scan } => BleCommand::Start { scan },
         });
     }
-    // Links nobody recognized in time. A ban (ten minutes) only when the
-    // handshake went through and nothing in the other side's AUTH matched:
-    // somebody else's device. A handshake that did not get that far is more
-    // likely a failing link or device; the platform waits 30 s before it
-    // connects again.
-    let expired: Vec<(u32, &'static str, bool, u32)> = st
+    // Links nobody recognized in time. The platform waits 30 s before it
+    // connects to the same address again.
+    //
+    // While this device shows a code or uses one, a link whose handshake
+    // went through stays although nobody is recognized on it: only the
+    // code, once used, says whether the device at its other end is the one
+    // being paired, and a link closed now would be missing then. A link
+    // without a complete handshake is a failing one and is closed as ever.
+    let pairing = ticket || st.join.is_some();
+    let expired: Vec<(u32, &'static str, u32)> = st
         .links
         .iter()
         .filter(|(_, l)| l.hs.device.is_none() && l.created.elapsed() >= RECOGNIZE_TIMEOUT)
+        .filter(|(_, l)| !(pairing && l.hs.keyed() && l.hs.has_auth()))
         .map(|(id, l)| {
-            let (step, ban) = if !l.hs.keyed() {
-                ("no HELLO received", false)
+            let step = if !l.hs.keyed() {
+                "no HELLO received"
             } else if !l.hs.has_auth() {
-                ("no AUTH received", false)
-            } else if l.hs.shows_ticket(&st.tickets) {
-                ("ticket shown, but no INTRO", false)
+                "no AUTH received"
             } else {
-                ("no tag matched", true)
+                "no tag matched"
             };
-            (*id, step, ban, l.chunks)
+            (*id, step, l.chunks)
         })
         .collect();
-    for (id, step, ban, chunks) in expired {
+    for (id, step, chunks) in expired {
         info!(
             link = id,
-            step, ban, chunks, "bluetooth link not recognized in time; closing it"
+            step, chunks, "bluetooth link not recognized in time; closing it"
         );
-        st.drop_link(id, ban, &mut cmds);
+        st.drop_link(id, &mut cmds);
     }
     // Links of devices whose sessions have used another path for a while
     // (never while a session depends on Bluetooth). Without a ban: the
@@ -1084,7 +1090,7 @@ pub(crate) fn evaluate(inner: &Inner) {
                     info!(peer = %device.short(), "session uses another path; closing its bluetooth links");
                 }
                 for id in ids {
-                    st.drop_link(id, false, &mut cmds);
+                    st.drop_link(id, &mut cmds);
                 }
             }
         } else {
