@@ -66,6 +66,7 @@ const CODES: ReadonlySet<string> = new Set<ErrorCode>([
   'protocol',
   'crypto',
   'unsupported',
+  'invalid_code',
   'shutdown',
   'removed_from_circle',
   'no_source',

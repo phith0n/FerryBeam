@@ -73,6 +73,7 @@ export type ErrorCode =
   | 'protocol'
   | 'crypto'
   | 'unsupported'
+  | 'invalid_code'
   | 'shutdown'
   | 'removed_from_circle'
   | 'no_source'
@@ -223,6 +224,13 @@ export interface Settings {
   server_url: string | null;
 }
 
+/** `Plan`: the plan ("FerryBeam Plus") that covers this device. */
+export interface Plan {
+  expires_at_ms: number;
+  /** Largest file it allows; null: the built-in cap. */
+  relay_file_cap: number | null;
+}
+
 /** `CleanupRule` (`older_than` in seconds). */
 export interface CleanupRule {
   older_than: number | null;
@@ -257,6 +265,7 @@ export interface StorageUsage {
 export type NodeEvent =
   | { event: 'timeline_changed'; item: ItemId | null }
   | { event: 'circle_changed' }
+  | { event: 'plan_changed' }
   | {
       event: 'transfer_progress';
       item: ItemId;
@@ -333,8 +342,8 @@ export interface EventStream extends AsyncIterable<NodeEvent> {
  *
  * - No call blocks on the network.
  * - State is always re-readable (`device`, `circle`, `timeline`, `item`,
- *   `conversations`, `uploads`, `pendingPairingRequests`, `settings`), so a
- *   UI subscribes to `events()` first and then reads what it shows.
+ *   `conversations`, `uploads`, `pendingPairingRequests`, `settings`, `plan`),
+ *   so a UI subscribes to `events()` first and then reads what it shows.
  * - Failures the user can act on are thrown as `BackendError`; failures of
  *   background work arrive as `error` events.
  */
@@ -431,6 +440,11 @@ export interface Backend {
   settings(): Promise<Settings>;
   /** `node.set_settings(settings)`. */
   setSettings(settings: Settings): Promise<void>;
+
+  /** `node.plan()`: null when no plan covers this device. */
+  plan(): Promise<Plan | null>;
+  /** `node.redeem_code(code)`: the plan it results in. `invalid_code`, `network`. */
+  redeemCode(code: string): Promise<Plan>;
 
   /** `node.events()`: a new, independent subscription. */
   events(): EventStream;

@@ -569,7 +569,7 @@ void main() {
       expect(
         eventsFromCore(const FbEvent.lagged(missed: 3))
             .map((e) => e.runtimeType),
-        [CircleChanged, TimelineChanged],
+        [CircleChanged, TimelineChanged, PlanChanged],
       );
     });
   });

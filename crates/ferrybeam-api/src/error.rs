@@ -29,6 +29,8 @@ pub enum ErrorCode {
     RateLimited,
     /// 400 – malformed JSON, malformed recipient id, invalid field value.
     BadRequest,
+    /// 404 – the activation code does not exist, has expired or was used up.
+    InvalidCode,
     /// 500 – server side fault.
     Internal,
     /// A code this version of the crate does not know.
@@ -46,6 +48,7 @@ impl ErrorCode {
             ErrorCode::MailboxFull => "mailbox_full",
             ErrorCode::RateLimited => "rate_limited",
             ErrorCode::BadRequest => "bad_request",
+            ErrorCode::InvalidCode => "invalid_code",
             ErrorCode::Internal => "internal",
             ErrorCode::Unknown => "unknown",
         }
@@ -61,6 +64,7 @@ impl ErrorCode {
             "mailbox_full" => ErrorCode::MailboxFull,
             "rate_limited" => ErrorCode::RateLimited,
             "bad_request" => ErrorCode::BadRequest,
+            "invalid_code" => ErrorCode::InvalidCode,
             "internal" => ErrorCode::Internal,
             _ => ErrorCode::Unknown,
         }
@@ -71,7 +75,7 @@ impl ErrorCode {
         match self {
             ErrorCode::Unauthorized => 401,
             ErrorCode::Forbidden => 403,
-            ErrorCode::NotFound => 404,
+            ErrorCode::NotFound | ErrorCode::InvalidCode => 404,
             ErrorCode::TooLarge => 413,
             ErrorCode::MailboxFull => 409,
             ErrorCode::RateLimited => 429,
@@ -134,6 +138,7 @@ mod tests {
             (ErrorCode::MailboxFull, "mailbox_full", 409),
             (ErrorCode::RateLimited, "rate_limited", 429),
             (ErrorCode::BadRequest, "bad_request", 400),
+            (ErrorCode::InvalidCode, "invalid_code", 404),
             (ErrorCode::Internal, "internal", 500),
         ];
         for (code, text, status) in spec {

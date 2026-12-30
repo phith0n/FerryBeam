@@ -88,6 +88,7 @@ There is no state management library. Three layers:
      everything. New incoming items produce one `IncomingNotice` per conversation.
    - `TransferProgress`, `UploadProgress`, `SendPreparing`: update the item or progress in place.
    - `PeerStateChanged`, `CircleChanged`: update the members / re-read the circle.
+   - `PlanChanged`: re-read the plan.
    - `PairingRequested`, `Paired`, `TicketSpent`, `RelayConfirmNeeded`, `StorageWarning`, `BackendError`: notices
      or re-reads.
    It exposes a `notices` stream; `AppShell` decides whether a notice becomes a dialog, a snackbar or a system
@@ -631,8 +632,9 @@ FerryBeam is for people who know nothing about networks. Every rule below follow
   Bluetooth) and "Not connected"; a ticket is a "pairing code"; waiting files say they wait for "a faster
   connection" and offer "Send now (slower)".
 - **The settings page** holds what decides how the app behaves on this device, in everyday words; no choice there
-  can stop things from arriving. In order: **This device** (the device name, which opens the rename dialog; on
-  computers "Start with Windows" / "Open at login"), **Files** ("Download automatically"; "When the connection is
+  can stop things from arriving. In order: the **FerryBeam Plus** card
+  (official servers only; on iPhone only while a plan is active), **This device** (the device name, which opens
+  the rename dialog; on computers "Start with Windows" / "Open at login"), **Files** ("Download automatically"; "When the connection is
   slow": ask above 1–100 MB, default 10 MB, don't ask, or always wait for a faster connection, with the shared
   relays' size cap stated in plain words), **Storage**, **Messages** (computers: "Press Enter to send" and "Notify
   about new messages"; computers and Android: "Show content in notifications"; the group is hidden on iPhone),

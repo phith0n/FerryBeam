@@ -37,6 +37,11 @@ pub struct NodeConfig {
     /// relay setting then means iroh's public relays and an unset server
     /// setting means no server. Explicit settings apply either way.
     pub official_services: bool,
+    /// Address used in place of [`OFFICIAL_RELAY`] while `official_services`
+    /// is on (development with a private stack). `None` = FerryBeam's own.
+    pub official_relay: Option<String>,
+    /// The same for [`OFFICIAL_SERVER`].
+    pub official_server: Option<String>,
     /// Protects the device secret key at rest.
     pub key_protector: Arc<dyn KeyProtector>,
     /// Custom offline delivery implementation (tests, experiments). `None`
@@ -84,6 +89,8 @@ impl NodeConfig {
             device_name: device_name.into(),
             platform,
             official_services: true,
+            official_relay: None,
+            official_server: None,
             key_protector: Arc::new(PlainKeyProtector),
             offline_delivery: None,
             initial_relay_policy: None,
@@ -105,6 +112,8 @@ impl fmt::Debug for NodeConfig {
             .field("device_name", &self.device_name)
             .field("platform", &self.platform)
             .field("official_services", &self.official_services)
+            .field("official_relay", &self.official_relay)
+            .field("official_server", &self.official_server)
             .field("enable_mdns", &self.enable_mdns)
             .field("enable_portmapper", &self.enable_portmapper)
             .field("enable_ble", &self.enable_ble)
@@ -195,6 +204,9 @@ pub struct Tuning {
     /// How often the mailbox is read while running (desktop devices have
     /// no push). Design: about a minute.
     pub mailbox_poll_interval: Duration,
+    /// How often the server is asked about this device's plan while
+    /// running. 6 hours.
+    pub plan_refresh_interval: Duration,
     /// First delay before retrying a failed registration or delivery.
     pub server_retry_min: Duration,
     /// Longest delay between retries (exponential backoff).
@@ -267,6 +279,7 @@ impl Default for Tuning {
             server_register_timeout: Duration::from_secs(3),
             server_request_timeout: Duration::from_secs(15),
             mailbox_poll_interval: Duration::from_secs(60),
+            plan_refresh_interval: Duration::from_secs(6 * 3600),
             server_retry_min: Duration::from_secs(2),
             server_retry_max: Duration::from_secs(300),
             wake_interval: Duration::from_secs(120),

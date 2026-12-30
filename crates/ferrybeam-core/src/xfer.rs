@@ -331,6 +331,7 @@ impl SlowRule {
             files: settings.slow_files,
             relay_cap: match settings.relay {
                 crate::types::RelayChoice::Custom(_) => None,
+                crate::types::RelayChoice::Official => crate::server_link::relay_file_cap(inner),
                 _ => inner.cfg.tuning.shared_relay_file_cap,
             },
         }

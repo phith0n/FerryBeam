@@ -271,10 +271,11 @@ fn relay_mode(inner: &Inner) -> Result<(RelayMode, &'static str)> {
     };
     Ok(match &settings.relay {
         RelayChoice::Custom(url) => (RelayMode::custom([parse(url)?]), "custom"),
-        RelayChoice::Official if inner.cfg.official_services => (
-            RelayMode::custom([parse(crate::config::OFFICIAL_RELAY)?]),
-            "official",
-        ),
+        RelayChoice::Official if inner.cfg.official_services => {
+            let url = inner.cfg.official_relay.as_deref();
+            let url = url.unwrap_or(crate::config::OFFICIAL_RELAY);
+            (RelayMode::custom([parse(url)?]), "official")
+        }
         // Builds without official services (test hooks) fall back to the
         // public relays.
         RelayChoice::Official => (

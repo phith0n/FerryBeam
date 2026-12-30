@@ -1,7 +1,7 @@
 /* FerryBeam web. The app's palette (app/lib/theme/tokens.dart): hue is
    reserved for state. Everything structural is ink on fog; green, amber and
    grey only ever mean connected directly, connected through the server, and
-   offline (and the bytes travelling that way). */
+   offline (and the bytes travelling that way). Mint marks FerryBeam Plus. */
 
 :root {
   --fog: #eef1f4;
@@ -18,6 +18,10 @@
   --offline: #7c8794;
   --offline-soft: #e4e8ec;
   --danger: #b93a2b;
+  --plus: #0b7f6d;
+  --plus-soft: #c4f0e4;
+  --plus-card: #dcf7ef;
+  --plus-line: #a8e2d2;
   --shadow: 0 12px 40px rgb(16 22 29 / 0.18), 0 2px 6px rgb(16 22 29 / 0.08);
   --scrim: rgb(16 22 29 / 0.42);
 
@@ -64,6 +68,10 @@
     --offline: #7d8996;
     --offline-soft: #1f2933;
     --danger: #ff8272;
+    --plus: #63e2c4;
+    --plus-soft: #1a4a41;
+    --plus-card: #12342f;
+    --plus-line: #235a4f;
     --shadow: 0 16px 48px rgb(0 0 0 / 0.5), 0 2px 8px rgb(0 0 0 / 0.3);
     --scrim: rgb(0 0 0 / 0.55);
   }
@@ -84,6 +92,10 @@
   --offline: #7d8996;
   --offline-soft: #1f2933;
   --danger: #ff8272;
+  --plus: #63e2c4;
+  --plus-soft: #1a4a41;
+  --plus-card: #12342f;
+  --plus-line: #235a4f;
   --shadow: 0 16px 48px rgb(0 0 0 / 0.5), 0 2px 8px rgb(0 0 0 / 0.3);
   --scrim: rgb(0 0 0 / 0.55);
   color-scheme: dark;
@@ -1497,6 +1509,147 @@ button.setting-row:disabled {
   text-align: left;
   padding-top: 8px;
   padding-bottom: 8px;
+}
+
+.plus-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  padding: 18px 16px;
+  border: 1px solid var(--plus-line);
+  border-radius: var(--r-entry);
+  background: var(--plus-card);
+  text-align: left;
+}
+.plus-card:hover {
+  background: color-mix(in srgb, var(--plus) 6%, var(--plus-card));
+}
+.plus-card.on {
+  padding: 14px 16px;
+  border-color: transparent;
+  background: var(--paper);
+}
+.plus-card.on:hover {
+  background: color-mix(in srgb, var(--ink) 3%, var(--paper));
+}
+.plus-card .grow {
+  flex: 1;
+  min-width: 0;
+}
+.plus-card .title,
+.plus-card .detail {
+  display: block;
+}
+.plus-card .detail {
+  margin-top: 2px;
+  font-size: 13.5px;
+}
+.plus-card .chevron {
+  display: inline-flex;
+  color: var(--ink-soft);
+}
+.plus-tile {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--plus-soft);
+  color: var(--plus);
+}
+.plus-tile.solid {
+  background: var(--plus);
+  color: var(--paper);
+}
+.plus-tile .bolt {
+  fill: currentColor;
+}
+.plus-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8px 0 24px;
+  text-align: center;
+}
+.plus-hero .plus-tile {
+  width: 72px;
+  height: 72px;
+  margin-bottom: 16px;
+  border-radius: 20px;
+}
+.plus-hero h3 {
+  margin: 0 0 6px;
+}
+.plus-hero p {
+  max-width: 340px;
+  margin: 0;
+  color: var(--ink-soft);
+  text-wrap: balance;
+}
+.plus-rows {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.plus-rows li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.plus-rows .plus-tile {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+}
+.plus-rows.on {
+  gap: 12px;
+}
+.plus-rows.on .plus-tile {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+}
+.plus-rows .title {
+  font-size: 15px;
+  font-weight: 600;
+}
+.plus-rows .t-body-s {
+  margin: 2px 0 0;
+  font-size: 13px;
+  text-wrap: pretty;
+}
+.plus-done:not(:empty) {
+  margin-top: 20px;
+  padding: 10px 12px;
+  border-radius: var(--r-control);
+  background: var(--plus-card);
+}
+.plus-foot {
+  margin: 24px 0 16px;
+}
+.plus-foot > .btn-filled,
+.plus-foot form .btn {
+  width: 100%;
+  min-height: 44px;
+}
+.plus-foot > .btn-text {
+  display: flex;
+  margin: 0 auto;
+}
+.plus-foot label {
+  display: block;
+  margin-bottom: 8px;
+}
+.plus-foot form .btn {
+  margin-top: 12px;
+}
+.plus-foot .field-error,
+.plus-foot .field-hint {
+  margin-top: 6px;
 }
 
 /* ------------------------------------------------------------ pairing */

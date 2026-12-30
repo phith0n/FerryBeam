@@ -10,3 +10,11 @@
 /// `BuildConfig.FB_TEST_HOOKS`, the Windows runner `#ifdef FB_TEST_HOOKS`,
 /// both derived from the same dart-define.
 const bool kTestHooks = bool.fromEnvironment('FB_TEST_HOOKS');
+
+/// A private server and relay that stand in for the official service, set at
+/// build time (`tool/build_test_hooks.ps1 -DevServer .. -DevRelay ..`).
+const String kDevServer = String.fromEnvironment('FB_DEV_SERVER');
+const String kDevRelay = String.fromEnvironment('FB_DEV_RELAY');
+
+/// Both are given. Constant false without [kTestHooks].
+const bool kDevStack = kTestHooks && kDevServer != '' && kDevRelay != '';

@@ -230,6 +230,9 @@ impl Printer {
                     println!("{now} circle changed: {}", circle_human(&c));
                 }
             }
+            Event::PlanChanged => {
+                println!("{now} {}", exec::plan_human(node.plan().as_ref()));
+            }
             Event::PeerState { device, state } => {
                 println!("{now} device {}: {}", name_of(device), conn_label(*state));
             }

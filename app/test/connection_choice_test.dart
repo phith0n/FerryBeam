@@ -124,5 +124,15 @@ void main() {
     expect(limit.maxBytes(ServerMode.official), 100 << 20);
     expect(limit.maxBytes(ServerMode.irohPublic), 100 << 20);
     expect(limit.maxBytes(ServerMode.custom), isNull);
+    // A plan raises it on the official relay only, and never lowers it.
+    Plan plan(int? cap) => Plan(expiresAt: DateTime(2100), relayFileCap: cap);
+    expect(limit.maxBytes(ServerMode.official, plan: plan(2 << 30)), 2 << 30);
+    expect(limit.maxBytes(ServerMode.official, plan: plan(null)), 100 << 20);
+    expect(limit.maxBytes(ServerMode.official, plan: plan(1)), 100 << 20);
+    expect(
+      limit.maxBytes(ServerMode.irohPublic, plan: plan(2 << 30)),
+      100 << 20,
+    );
+    expect(limit.maxBytes(ServerMode.custom, plan: plan(2 << 30)), isNull);
   });
 }

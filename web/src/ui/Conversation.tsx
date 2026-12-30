@@ -5,7 +5,7 @@ import type { JSX, RefObject } from 'preact';
 import { type Dispatch, type StateUpdater, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { BackendError, type FileItem, type Scope } from '../backend/backend';
 import { authorOf, scopeDevice, scopeKey } from '../backend/model';
-import { formatBytes, formatDay, showsStagedThumbnail, splitByWebLimit, withoutBidiControls } from '../format';
+import { formatBytes, formatDay, formatLimit, showsStagedThumbnail, splitByWebLimit, withoutBidiControls } from '../format';
 import { errorText, t } from '../i18n';
 import type { AppStore } from '../state/store';
 import { PictureDialog, PictureGroupEntry, PictureViewer, TimelineEntry, ViewerContext } from './Entry';
@@ -41,7 +41,7 @@ export function ConversationView(props: { scope: Scope; onBack?: () => void }): 
 
   /** Puts files in the send box (picked, dropped or pasted); nothing goes out until Send. */
   const stage = (files: File[]): void => {
-    const ok = withinWebLimit(files);
+    const ok = withinWebLimit(files, store.maxFileBytes);
     if (ok.length > 0) setStaged((now) => [...now, ...ok.map((file) => ({ key: stagedKeys++, file }))]);
     field.current?.focus();
   };
@@ -88,17 +88,18 @@ export function ConversationView(props: { scope: Scope; onBack?: () => void }): 
 }
 
 /** The files the web version can carry; the others are refused with a note. */
-function withinWebLimit(files: File[]): File[] {
-  const { ok, tooLarge } = splitByWebLimit(files);
+function withinWebLimit(files: File[], limit: number): File[] {
+  const { ok, tooLarge } = splitByWebLimit(files, limit);
   if (tooLarge.length > 0) {
-    toast(t.sendTooLargeForWeb(tooLarge.map((f) => `${withoutBidiControls(f.name)} (${formatBytes(f.size)})`).join(', ')));
+    const names = tooLarge.map((f) => `${withoutBidiControls(f.name)} (${formatBytes(f.size)})`).join(', ');
+    toast(t.sendTooLargeForWeb(formatLimit(limit), names));
   }
   return ok;
 }
 
 /** Sends files to a conversation, refusing what the web version cannot carry. */
 async function sendFiles(store: AppStore, files: File[], scope: Scope): Promise<boolean> {
-  const ok = withinWebLimit(files);
+  const ok = withinWebLimit(files, store.maxFileBytes);
   if (ok.length === 0) return files.length === 0;
   try {
     await store.sendFiles(ok, scope);

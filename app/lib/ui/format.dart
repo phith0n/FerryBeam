@@ -19,6 +19,15 @@ String formatBytes(int bytes) {
   return '$text ${units[unit]}';
 }
 
+/// A size the user picks or a limit: whole gigabytes and megabytes without
+/// decimals ("10 MB", not "10.0 MB").
+String formatRoundBytes(int bytes) {
+  const mb = 1024 * 1024;
+  const gb = 1024 * mb;
+  if (bytes > 0 && bytes % gb == 0) return '${bytes ~/ gb} GB';
+  return bytes % mb == 0 ? '${bytes ~/ mb} MB' : formatBytes(bytes);
+}
+
 /// "312 / 842 MB": both numbers in the unit of the total.
 String formatProgressBytes(int received, int total) {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -67,6 +76,10 @@ String formatDay(L10n l, DateTime day, DateTime now, String locale) {
   if (a.year == b.year) return DateFormat.MMMEd(_dates(locale)).format(day);
   return DateFormat.yMMMEd(_dates(locale)).format(day);
 }
+
+/// A full date: "Dec 27, 2026".
+String formatDate(DateTime day, String locale) =>
+    DateFormat.yMMMd(_dates(locale)).format(day);
 
 /// When the newest message of a conversation was sent, as a list shows it:
 /// the time today, "Yesterday", or the date.

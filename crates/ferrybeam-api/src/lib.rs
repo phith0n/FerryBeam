@@ -50,6 +50,8 @@
 //!         platform: Platform::Cli,
 //!         push: None,
 //!         allow: vec![],
+//!         removed: vec![],
+//!         left: false,
 //!     })
 //!     .await?;
 //! let page = client.fetch_mailbox(None).await?;
@@ -95,6 +97,13 @@ pub const HEADER_RELAY_ENDPOINT_ID: &str = "X-Iroh-Endpoint-Id";
 /// Deprecated spelling of [`HEADER_RELAY_ENDPOINT_ID`] that `iroh-relay` 1.x
 /// still sends alongside the new one.
 pub const HEADER_RELAY_ENDPOINT_ID_DEPRECATED: &str = "X-Iroh-NodeId";
+/// Response header of the relay callback: the rate, in bytes per second, at
+/// which the relay reads from this client instead of its configured default.
+/// Sent for devices covered by a plan; a relay that does not know it ignores it.
+pub const HEADER_RELAY_RX_RATE: &str = "X-FB-Relay-Rx-Rate";
+/// Response header of the relay callback: the burst size, in bytes, that
+/// goes with [`HEADER_RELAY_RX_RATE`].
+pub const HEADER_RELAY_RX_BURST: &str = "X-FB-Relay-Rx-Burst";
 
 /// Default quota values ("Quotas and rate limits" in
 /// `docs/reference/server-api.md`).
@@ -138,6 +147,8 @@ pub mod paths {
     pub const MAILBOX: &str = "/v1/mailbox";
     /// `POST /v1/mailbox/ack`
     pub const MAILBOX_ACK: &str = "/v1/mailbox/ack";
+    /// `POST /v1/plan/redeem`
+    pub const PLAN_REDEEM: &str = "/v1/plan/redeem";
     /// `POST /internal/relay-auth`
     pub const RELAY_AUTH: &str = "/internal/relay-auth";
 

@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import type { Settings, TimelineItem } from '../backend/backend';
+import { describe, expect, it, vi } from 'vitest';
+import type { FileItem, Settings, TimelineItem } from '../backend/backend';
 import { FakeBackend } from '../backend/fake';
 import { ALL_DEVICES, EVERYTHING, compareItemIds, withDevice } from '../backend/model';
+import { WEB_MAX_FILE_BYTES } from '../format';
 import {
   AppStore,
   autoDownloadOn,
@@ -160,6 +161,62 @@ describe('cannot reach the service', () => {
   });
 });
 
+describe('FerryBeam Plus', () => {
+  const inDays = (days: number): number => Date.now() + days * 86_400_000;
+
+  it('starts with a code; a second one makes it last longer', async () => {
+    const { store } = await started();
+    expect(store.plan).toBeNull();
+    expect(store.maxFileBytes).toBe(100 * MiB);
+    await store.redeemCode('ABCD-EFGH');
+    const first = store.plan!;
+    expect(first.expires_at_ms).toBeGreaterThan(Date.now());
+    expect(store.maxFileBytes).toBe(first.relay_file_cap);
+    await store.redeemCode('JKLM-NPQR');
+    expect(store.plan!.expires_at_ms).toBeGreaterThan(first.expires_at_ms);
+  });
+
+  it('keeps what there was when a code is refused', async () => {
+    const { store, fake } = await started();
+    await expect(store.redeemCode('invalid')).rejects.toMatchObject({ code: 'invalid_code' });
+    expect(store.plan).toBeNull();
+    fake.controls.setServiceReachable(false);
+    await expect(store.redeemCode('ABCD-EFGH')).rejects.toMatchObject({ code: 'network' });
+    expect(store.plan).toBeNull();
+  });
+
+  it('follows a code redeemed on another device, and ends', async () => {
+    const { store, fake } = await started();
+    fake.controls.setPlan({ expires_at_ms: inDays(30), relay_file_cap: 500 * MiB });
+    await until(() => store.plan !== null);
+    expect(store.maxFileBytes).toBe(500 * MiB);
+    // Without a cap of its own, or with a lower one, the built-in one holds.
+    fake.controls.setPlan({ expires_at_ms: inDays(31), relay_file_cap: null });
+    await until(() => store.maxFileBytes === 100 * MiB);
+    expect(store.plan).not.toBeNull();
+    // It ends by the clock, without an event.
+    vi.useFakeTimers({ toFake: ['Date'], now: inDays(32) });
+    try {
+      expect(store.plan).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lets a file over the built-in limit come', async () => {
+    const { store, fake } = await started();
+    const phone = store.others.find((m) => m.name === 'Pixel 8')!;
+    await store.openConversation(withDevice(phone.id));
+    fake.controls.incomingFile(300 * MiB, 'film.mov', phone.id);
+    const film = () => store.openItems.find((i) => i.kind === 'file' && i.name === 'film.mov') as FileItem | undefined;
+    await until(() => film() !== undefined);
+    await store.download(film()!.id);
+    await until(() => film()!.state === 'waiting_direct');
+    await store.redeemCode('ABCD-EFGH');
+    await until(() => film()!.state === 'need_relay_confirm');
+  });
+});
+
 describe('merged', () => {
   const a = 'aa'.repeat(32);
   const b = 'bb'.repeat(32);
@@ -241,9 +298,11 @@ describe('settings', () => {
       server_url: null,
     };
     // Larger files wait for the user on the relay anyway.
-    expect(autoDownloadUpTo(base)).toBe(10 * MiB);
-    expect(autoDownloadUpTo({ ...base, auto_download_limit: 5 * MiB })).toBe(5 * MiB);
-    expect(autoDownloadUpTo({ ...base, auto_download_limit: null, slow_files: 'unlimited' })).toBe(100 * MiB);
+    expect(autoDownloadUpTo(base, WEB_MAX_FILE_BYTES)).toBe(10 * MiB);
+    expect(autoDownloadUpTo({ ...base, auto_download_limit: 5 * MiB }, WEB_MAX_FILE_BYTES)).toBe(5 * MiB);
+    const unlimited: Settings = { ...base, auto_download_limit: null, slow_files: 'unlimited' };
+    expect(autoDownloadUpTo(unlimited, WEB_MAX_FILE_BYTES)).toBe(100 * MiB);
+    expect(autoDownloadUpTo(unlimited, 1024 * MiB)).toBe(1024 * MiB);
     expect(autoDownloadOn({ ...base, auto_download_limit: 0 })).toBe(false);
     expect(withAutoDownload({ ...base, auto_download_limit: 0 }, true).auto_download_limit).toBe(20 * MiB);
     expect(withAutoDownload(base, false)).toEqual({ ...base, auto_download_limit: 0 });

@@ -1,0 +1,419 @@
+Per-client limits for iroh-relay 1.7.0 (diff against the crates.io source, apply with `patch -p1`).
+
+Both parts apply to clients admitted by the access.http callback.
+
+1. The callback may add two headers to its 200 `true` answer:
+     X-FB-Relay-Rx-Rate:  bytes per second read from this client connection (at least 10)
+     X-FB-Relay-Rx-Burst: burst size for that rate (optional)
+   Without the rate header, or with an unusable value, the configured limits.client.rx applies.
+2. The environment variable FB_RELAY_RECHECK_SECS sets how often, in seconds, the callback is asked
+   again about each connected client. A changed limit applies to the open connection; 200 with a
+   body other than `true` closes it; without a usable answer it stays as it is.
+   Unset, empty or 0: never. A malformed value stops the relay at start.
+
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -8,6 +8,7 @@
+     num::NonZeroU32,
+     path::{Path, PathBuf},
+     sync::Arc,
++    time::Duration,
+ };
+ 
+ use clap::Parser;
+@@ -25,6 +26,7 @@
+     tls::CaTlsConfig,
+ };
+ use n0_error::{AnyError, Result, StdResultExt, bail_any, ensure_any};
++use rand::RngExt;
+ use serde::{Deserialize, Serialize};
+ use tracing::{debug, warn};
+ use tracing_subscriber::{EnvFilter, prelude::*};
+@@ -38,8 +40,15 @@
+ /// Deprecated name for `X-Iroh-Endpoint-Id`. Sent temporarily so existing auth services keep working.
+ // Removal tracked in https://github.com/n0-computer/iroh/issues/4585
+ const X_IROH_NODE_ID_DEPRECATED: &str = "X-Iroh-NodeId";
++/// Callback response headers that set the client's receive limit.
++const X_FB_RELAY_RX_RATE: &str = "X-FB-Relay-Rx-Rate";
++const X_FB_RELAY_RX_BURST: &str = "X-FB-Relay-Rx-Burst";
+ /// Environment variable to read a bearer token for HTTP auth requests from.
+ const ENV_HTTP_BEARER_TOKEN: &str = "IROH_RELAY_HTTP_BEARER_TOKEN";
++/// Environment variable for how often the callback is asked again about a connected client.
++const ENV_RECHECK_SECS: &str = "FB_RELAY_RECHECK_SECS";
++/// How long such a repeated check may take.
++const RECHECK_TIMEOUT: Duration = Duration::from_secs(10);
+ /// Environment variable to verify relay access (without an external auth service)
+ const ENV_RELAY_ACCESS_TOKEN: &str = "IROH_RELAY_ACCESS_TOKEN";
+ /// Environment variable to override the ACME directory URL.
+@@ -306,7 +315,11 @@
+                 if let Ok(token) = std::env::var(ENV_HTTP_BEARER_TOKEN) {
+                     config.bearer_token = Some(token);
+                 }
+-                Ok(Arc::new(HttpAccess { client, config }))
++                Ok(Arc::new(HttpAccess {
++                    client,
++                    config,
++                    recheck: recheck_interval()?,
++                }))
+             }
+             AccessConfig::SharedToken(mut tokens) => {
+                 // A single env var token replaces the entire list. A comma-separated list
+@@ -369,6 +382,26 @@
+ struct HttpAccess {
+     client: reqwest::Client,
+     config: HttpAccessConfig,
++    recheck: Option<Duration>,
++}
++
++/// Reads [`ENV_RECHECK_SECS`]. Unset, empty or 0 means never.
++fn recheck_interval() -> Result<Option<Duration>> {
++    let value = std::env::var_os(ENV_RECHECK_SECS).unwrap_or_default();
++    if value.is_empty() {
++        return Ok(None);
++    }
++    let secs: u64 = value.to_string_lossy().parse().with_std_context(|_| {
++        format!("{ENV_RECHECK_SECS} must be a number of seconds, got {value:?}")
++    })?;
++    Ok((secs > 0).then(|| Duration::from_secs(secs)))
++}
++
++/// A usable answer of the callback.
++enum Answer {
++    /// Admitted, with this receive limit; `None` is the configured one.
++    Allow(Option<ClientRateLimit>),
++    Refuse,
+ }
+ 
+ impl AccessControl for HttpAccess {
+@@ -377,23 +410,52 @@
+         debug!(url=%self.config.url, "Check relay access via HTTP POST");
+ 
+         match http_access_check_inner(&self.client, &self.config, request.endpoint_id()).await {
+-            Ok(()) => {
+-                debug!("HTTP access check OK: Allow access");
++            Ok(Answer::Allow(rate_limit)) => {
++                debug!(?rate_limit, "HTTP access check OK: Allow access");
++                request.set_rate_limit(rate_limit);
+                 Access::Allow
+             }
++            Ok(Answer::Refuse) => {
++                debug!("HTTP access check refused: Deny access");
++                Access::Deny { reason: None }
++            }
+             Err(err) => {
+                 debug!("HTTP access check failed: Deny access (reason: {err:#})");
+                 Access::Deny { reason: None }
+             }
+         }
+     }
++
++    /// Asks the callback again from time to time. Without a usable answer nothing changes, so
++    /// that connected clients survive an outage of the callback.
++    #[tracing::instrument("http-access-recheck", skip_all, fields(endpoint_id=%request.endpoint_id().fmt_short()))]
++    async fn supervise(&self, request: &ClientRequest) {
++        let Some(interval) = self.recheck else {
++            return std::future::pending().await;
++        };
++        loop {
++            // Up to a tenth early, so that clients that connected together drift apart.
++            let wait = interval.mul_f64(rand::rng().random_range(0.9..=1.0));
++            tokio::time::sleep(wait).await;
++            let check = http_access_check_inner(&self.client, &self.config, request.endpoint_id());
++            match tokio::time::timeout(RECHECK_TIMEOUT, check).await {
++                Ok(Ok(Answer::Allow(rate_limit))) => {
++                    debug!(?rate_limit, "still admitted");
++                    request.set_rate_limit(rate_limit);
++                }
++                Ok(Ok(Answer::Refuse)) => return,
++                Ok(Err(err)) => warn!("no usable answer, keeping the connection: {err:#}"),
++                Err(_) => warn!("no answer in time, keeping the connection"),
++            }
++        }
++    }
+ }
+ 
+ async fn http_access_check_inner(
+     client: &reqwest::Client,
+     config: &HttpAccessConfig,
+     endpoint_id: EndpointId,
+-) -> Result<()> {
++) -> Result<Answer> {
+     let mut request = client
+         .post(config.url.clone())
+         .header(X_IROH_ENDPOINT_ID, endpoint_id.to_string())
+@@ -407,15 +469,46 @@
+             warn!("Failed to retrieve response for HTTP access check: {err:#}");
+             Err(err).std_context("Failed to fetch response")
+         }
+-        Ok(res) if res.status() == StatusCode::OK => match res.text().await {
+-            Ok(text) if text == "true" => Ok(()),
+-            Ok(_) => bail_any!("Invalid response text (must be 'true')"),
+-            Err(err) => Err(err).std_context("Failed to read response"),
+-        },
++        Ok(res) if res.status() == StatusCode::OK => {
++            let headers = res.headers().clone();
++            match res.text().await {
++                Ok(text) if text == "true" => Ok(Answer::Allow(rate_limit_from_headers(&headers))),
++                Ok(_) => Ok(Answer::Refuse),
++                Err(err) => Err(err).std_context("Failed to read response"),
++            }
++        }
+         Ok(res) => bail_any!("Received invalid status code ({})", res.status()),
+     }
+ }
+ 
++/// Reads the client's receive limit from the callback response.
++///
++/// `None` means the configured limit: no rate header, or any malformed value.
++fn rate_limit_from_headers(headers: &http::HeaderMap) -> Option<ClientRateLimit> {
++    let rate = headers.get(X_FB_RELAY_RX_RATE)?;
++    let burst = headers.get(X_FB_RELAY_RX_BURST);
++    let parse = |value: &http::HeaderValue| value.to_str().ok()?.parse::<NonZeroU32>().ok();
++
++    // The limiter cannot apply less than 10 bytes per second.
++    let limit = parse(rate)
++        .filter(|rate| rate.get() >= 10)
++        .and_then(|rate| {
++            let mut limit = ClientRateLimit::new(rate);
++            if let Some(burst) = burst {
++                limit.max_burst_bytes = Some(parse(burst)?);
++            }
++            Some(limit)
++        });
++    if limit.is_none() {
++        warn!(
++            ?rate,
++            ?burst,
++            "unusable rate limit headers, using the configured limit"
++        );
++    }
++    limit
++}
++
+ impl Config {
+     fn http_bind_addr(&self) -> SocketAddr {
+         self.http_bind_addr
+--- a/src/server.rs
++++ b/src/server.rs
+@@ -46,6 +46,7 @@
+ use serde::Serialize;
+ use tokio::{
+     net::TcpListener,
++    sync::watch,
+     task::{JoinError, JoinSet},
+ };
+ use tokio_rustls_acme::{
+@@ -241,6 +242,8 @@
+     endpoint_id: EndpointId,
+     protocol_version: ProtocolVersion,
+     request: http::request::Parts,
++    /// This connection's own receive limit; `None` is [`Limits::client_rx`].
++    rate_limit: watch::Sender<Option<ClientRateLimit>>,
+ }
+ 
+ impl ClientRequest {
+@@ -258,9 +261,26 @@
+             endpoint_id,
+             protocol_version,
+             request,
++            rate_limit: watch::Sender::new(None),
+         }
+     }
+ 
++    /// Sets the receive limit of this connection, at once and at any time while it is open.
++    ///
++    /// `None` is the limit every client gets ([`Limits::client_rx`]).
++    pub fn set_rate_limit(&self, rate_limit: Option<ClientRateLimit>) {
++        self.rate_limit.send_if_modified(|current| {
++            let modified = *current != rate_limit;
++            *current = rate_limit;
++            modified
++        });
++    }
++
++    /// Follows [`Self::set_rate_limit`], from the next change on.
++    pub(crate) fn watch_rate_limit(&self) -> watch::Receiver<Option<ClientRateLimit>> {
++        self.rate_limit.subscribe()
++    }
++
+     /// Returns the [`ConnectionId`] assigned to this connection.
+     pub fn connection_id(&self) -> ConnectionId {
+         self.connection_id
+@@ -352,6 +372,14 @@
+     fn on_disconnect(&self, endpoint_id: EndpointId, connection_id: ConnectionId) {
+         let _ = (endpoint_id, connection_id);
+     }
++
++    /// Watches over an admitted connection: the relay closes it when this completes.
++    ///
++    /// Runs next to the connection's traffic and is dropped when the connection ends.
++    fn supervise(&self, request: &ClientRequest) -> impl Future<Output = ()> + Send {
++        let _ = request;
++        std::future::pending()
++    }
+ }
+ 
+ /// A dyn-compatible version of [`AccessControl`] that returns boxed futures.
+@@ -368,6 +396,12 @@
+ 
+     /// See [`AccessControl::on_disconnect`].
+     fn on_disconnect(&self, endpoint_id: EndpointId, connection_id: ConnectionId);
++
++    /// See [`AccessControl::supervise`].
++    fn supervise<'a>(
++        &'a self,
++        request: &'a ClientRequest,
++    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+ }
+ 
+ impl<T: AccessControl> DynAccessControl for T {
+@@ -381,6 +415,13 @@
+     fn on_disconnect(&self, endpoint_id: EndpointId, connection_id: ConnectionId) {
+         <Self as AccessControl>::on_disconnect(self, endpoint_id, connection_id)
+     }
++
++    fn supervise<'a>(
++        &'a self,
++        request: &'a ClientRequest,
++    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
++        Box::pin(<Self as AccessControl>::supervise(self, request))
++    }
+ }
+ 
+ /// An [`AccessControl`] that admits every endpoint.
+@@ -427,6 +468,8 @@
+     access: Option<Arc<dyn DynAccessControl>>,
+     endpoint_id: EndpointId,
+     connection_id: ConnectionId,
++    /// For [`AccessControl::supervise`].
++    request: Option<ClientRequest>,
+ }
+ 
+ impl OnDisconnectGuard {
+@@ -440,6 +483,18 @@
+             access: Some(access),
+             endpoint_id: request.endpoint_id(),
+             connection_id: request.connection_id(),
++            request: Some(request.clone()),
++        }
++    }
++
++    /// Completes when the connection must be closed, see [`AccessControl::supervise`].
++    pub(crate) fn supervise(&self) -> impl Future<Output = ()> + Send + use<> {
++        let access = self.access.clone().zip(self.request.clone());
++        async move {
++            match access {
++                Some((access, request)) => access.supervise(&request).await,
++                None => std::future::pending().await,
++            }
+         }
+     }
+ 
+@@ -452,6 +507,7 @@
+             access: None,
+             endpoint_id,
+             connection_id: ConnectionId::next(),
++            request: None,
+         }
+     }
+ 
+--- a/src/server/client.rs
++++ b/src/server/client.rs
+@@ -378,6 +378,8 @@
+ 
+         let mut rate_limit_notified = false;
+ 
++        let mut supervise = std::pin::pin!(self.guard.supervise());
++
+         loop {
+             tokio::select! {
+                 biased;
+@@ -388,6 +390,11 @@
+                     self.flush().await.map_err(|_| e!(RunError::Flush))?;
+                     break;
+                 }
++                _ = &mut supervise => {
++                    debug!("client is no longer admitted, exiting");
++                    self.flush().await.map_err(|_| e!(RunError::Flush))?;
++                    break;
++                }
+                 limited = rate_limited_signal(&mut self.rate_limited), if !rate_limit_notified => {
+                     // Notify the client once per connection.
+                     // V1 clients are not notified.
+--- a/src/server/http_server.rs
++++ b/src/server/http_server.rs
+@@ -1174,6 +1174,9 @@
+ 
+         let request =
+             ClientRequest::new(authentication.client_key, protocol_version, request_parts);
++        io.io
++            .get_mut()
++            .set_own_rate_limit(request.watch_rate_limit());
+ 
+         // Authorize the request against the configured `AccessControl`.
+         let guard = authentication
+--- a/src/server/streams.rs
++++ b/src/server/streams.rs
+@@ -350,6 +350,8 @@
+     /// acquires a `ReadLock` for each change check. This matters because we need to check this
+     /// on each read poll.
+     rate_limit_watcher: Option<watch::Receiver<Option<ClientRateLimit>>>,
++    /// This client's own rate limit. While it is `Some`, it replaces the one above.
++    own_rate_limit: Option<watch::Receiver<Option<ClientRateLimit>>>,
+     metrics: Arc<Metrics>,
+ }
+ 
+@@ -495,6 +497,7 @@
+             bucket_refilled: None,
+             limited_tx: watch::Sender::new(0),
+             rate_limit_watcher: Some(rate_limit_watcher),
++            own_rate_limit: None,
+             metrics,
+         })
+     }
+@@ -516,6 +519,7 @@
+             bucket_refilled: None,
+             limited_tx: watch::Sender::new(0),
+             rate_limit_watcher: None,
++            own_rate_limit: None,
+             metrics,
+         })
+     }
+@@ -528,10 +532,19 @@
+             bucket_refilled: None,
+             limited_tx: watch::Sender::new(0),
+             rate_limit_watcher: None,
++            own_rate_limit: None,
+             metrics,
+         }
+     }
+ 
++    /// Lets `own_rate_limit` replace the live rate limit, from its next change on.
++    pub(crate) fn set_own_rate_limit(
++        &mut self,
++        own_rate_limit: watch::Receiver<Option<ClientRateLimit>>,
++    ) {
++        self.own_rate_limit = Some(own_rate_limit);
++    }
++
+     /// Returns a watcher that counts how often reads from this stream have been rate-limited.
+     pub(crate) fn limited_watcher(&self) -> watch::Receiver<u64> {
+         self.limited_tx.subscribe()
+@@ -573,11 +586,14 @@
+         // Pick up a live rate change before consulting the bucket. `has_changed`
+         // is a cheap atomic version compare, so we only take the watch lock via
+         // `borrow_and_update` when the value actually changed.
++        let changed = |watcher: &watch::Receiver<_>| watcher.has_changed().unwrap_or(false);
+         if let Some(rate_limit_watcher) = this.rate_limit_watcher.as_mut()
+-            && rate_limit_watcher.has_changed().unwrap_or(false)
++            && (changed(rate_limit_watcher) || this.own_rate_limit.as_ref().is_some_and(changed))
+         {
+-            let cfg = rate_limit_watcher.borrow_and_update();
+-            match Bucket::from_config(*cfg) {
++            let own = this.own_rate_limit.as_mut();
++            let own = own.and_then(|watcher| *watcher.borrow_and_update());
++            let cfg = own.or(*rate_limit_watcher.borrow_and_update());
++            match Bucket::from_config(cfg) {
+                 Ok(bucket) => {
+                     this.bucket = bucket;
+                     // The limit changed, so drop any pending refill wait: the new

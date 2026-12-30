@@ -67,6 +67,12 @@ pub struct Opts {
     pub server: Option<String>,
     /// Mailbox poll interval (default: the library default).
     pub poll: Option<Duration>,
+    /// `Tuning::plan_refresh_interval` (default: the library default).
+    pub plan_refresh: Option<Duration>,
+    /// `Tuning::server_retry_min` and `server_retry_max` (default: 0.2 s, 1 s).
+    pub server_retry: Option<Duration>,
+    /// `Tuning::shared_relay_file_cap` (default: the library default).
+    pub relay_file_cap: Option<u64>,
     /// `Tuning::mailbox_refused_report_after` (default: the library default).
     pub refused_report_after: Option<Duration>,
     /// Pretend the download volume has this many free bytes (changeable
@@ -184,8 +190,14 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
     if let Some(poll) = opts.poll {
         cfg.tuning.mailbox_poll_interval = poll;
     }
-    cfg.tuning.server_retry_min = Duration::from_millis(200);
-    cfg.tuning.server_retry_max = Duration::from_secs(1);
+    if let Some(interval) = opts.plan_refresh {
+        cfg.tuning.plan_refresh_interval = interval;
+    }
+    if let Some(cap) = opts.relay_file_cap {
+        cfg.tuning.shared_relay_file_cap = Some(cap);
+    }
+    cfg.tuning.server_retry_min = opts.server_retry.unwrap_or(Duration::from_millis(200));
+    cfg.tuning.server_retry_max = opts.server_retry.unwrap_or(Duration::from_secs(1));
     if let Some(after) = opts.refused_report_after {
         cfg.tuning.mailbox_refused_report_after = after;
     }

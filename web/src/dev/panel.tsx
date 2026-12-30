@@ -62,6 +62,10 @@ function Panel(props: { c: FakeControls }): JSX.Element {
       {button(c.serviceReachable() ? 'Server: make unreachable' : 'Server: make reachable', () =>
         c.setServiceReachable(!c.serviceReachable()),
       )}
+      {button('Plus: on (from another device)', () =>
+        c.setPlan({ expires_at_ms: Date.now() + 30 * 86_400_000, relay_file_cap: 1024 * MiB }),
+      )}
+      {button('Plus: ended', () => c.setPlan(null))}
       {others.map((m) =>
         button(`${m.name}: ${m.state === 'offline' ? 'go online' : 'go offline'}`, () =>
           c.setPeerState(m.id, m.state === 'offline' ? 'relay' : 'offline'),

@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'node.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `circle`, `conversation`, `device`, `event`, `item_id`, `item`, `live_nodes`, `new`, `on_rt`, `pairing`, `parse_device`, `parse_item`, `parse_items`, `path_string`, `register`, `registry`, `report`, `scope_in`, `scope_out`, `send_to`, `settings`, `to_i64`, `upload_state`
+// These functions are ignored because they are not marked as `pub`: `circle`, `conversation`, `device`, `event`, `item_id`, `item`, `live_nodes`, `new`, `on_rt`, `pairing`, `parse_device`, `parse_item`, `parse_items`, `path_string`, `plan`, `register`, `registry`, `report`, `scope_in`, `scope_out`, `send_to`, `settings`, `to_i64`, `upload_state`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`, `from`
 
 /// The end of the persistent log (`<data_dir>/logs/`, both files), at most
@@ -137,6 +137,13 @@ abstract class FbNode implements RustOpaqueInterface {
   Future<void> pair({required String ticket});
 
   Future<List<FbPairingRequest>> pendingPairingRequests();
+
+  /// `Node::plan`: the plan that covers this device now, if any.
+  Future<FbPlan?> plan();
+
+  /// `Node::redeem_code`: applies an activation code to this device's
+  /// group; returns the plan it then has.
+  Future<FbPlan> redeemCode({required String code});
 
   /// `Node::relay_connected`: connected to the relay right now.
   Future<bool> relayConnected();
@@ -307,6 +314,11 @@ class FbConfig {
   /// which must never touch FerryBeam's official relay or server.
   final bool officialServices;
 
+  /// `NodeConfig::official_relay` / `official_server`: a private stack
+  /// that stands in for the official one (test hooks only).
+  final String? officialRelay;
+  final String? officialServer;
+
   /// `NodeConfig::enable_ble`: Bluetooth links are used once the platform
   /// attaches its driver (`FbNode::ble_attach`).
   final bool enableBle;
@@ -324,6 +336,8 @@ class FbConfig {
     required this.enableMdns,
     this.logDirectives,
     required this.officialServices,
+    this.officialRelay,
+    this.officialServer,
     required this.enableBle,
     this.sharedRelayFileCap,
   });
@@ -337,6 +351,8 @@ class FbConfig {
       enableMdns.hashCode ^
       logDirectives.hashCode ^
       officialServices.hashCode ^
+      officialRelay.hashCode ^
+      officialServer.hashCode ^
       enableBle.hashCode ^
       sharedRelayFileCap.hashCode;
 
@@ -352,6 +368,8 @@ class FbConfig {
           enableMdns == other.enableMdns &&
           logDirectives == other.logDirectives &&
           officialServices == other.officialServices &&
+          officialRelay == other.officialRelay &&
+          officialServer == other.officialServer &&
           enableBle == other.enableBle &&
           sharedRelayFileCap == other.sharedRelayFileCap;
 }
@@ -518,6 +536,9 @@ sealed class FbEvent with _$FbEvent {
   const factory FbEvent.timelineChanged({FbItemId? item}) =
       FbEvent_TimelineChanged;
   const factory FbEvent.circleChanged() = FbEvent_CircleChanged;
+
+  /// What `plan` returns changed.
+  const factory FbEvent.planChanged() = FbEvent_PlanChanged;
 
   /// `send_files` is hashing its files; the entries appear when it is done.
   const factory FbEvent.sendPreparing({
@@ -841,6 +862,28 @@ class FbPairingRequest {
           device == other.device &&
           name == other.name &&
           platform == other.platform;
+}
+
+/// `Plan`: the paid plan that covers this device's group.
+class FbPlan {
+  final PlatformInt64 expiresAtMs;
+
+  /// Largest file over the official relay under the plan; `None` = the
+  /// built-in cap.
+  final PlatformInt64? relayFileCap;
+
+  const FbPlan({required this.expiresAtMs, this.relayFileCap});
+
+  @override
+  int get hashCode => expiresAtMs.hashCode ^ relayFileCap.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FbPlan &&
+          runtimeType == other.runtimeType &&
+          expiresAtMs == other.expiresAtMs &&
+          relayFileCap == other.relayFileCap;
 }
 
 /// A device a message was sent to (`Recipient`).

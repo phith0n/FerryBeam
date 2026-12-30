@@ -7,7 +7,8 @@ import '../backend/models.dart';
 /// The rule behind the palette: hue is reserved for *state*. Everything
 /// structural is ink on fog; green, amber, blue and grey only ever mean
 /// direct, relay, Bluetooth and offline (and the progress of bytes
-/// travelling on that path).
+/// travelling on that path). The one exception is FerryBeam Plus, which has
+/// its own mint.
 /// That keeps the two things the user checks most often readable in a glance.
 @immutable
 class FbColors extends ThemeExtension<FbColors> {
@@ -28,6 +29,8 @@ class FbColors extends ThemeExtension<FbColors> {
     required this.offline,
     required this.offlineSoft,
     required this.danger,
+    required this.plus,
+    required this.plusSoft,
   });
 
   /// Page background.
@@ -54,6 +57,10 @@ class FbColors extends ThemeExtension<FbColors> {
   final Color offlineSoft;
   final Color danger;
 
+  /// FerryBeam Plus: icons and solid tiles, and the tint behind them.
+  final Color plus;
+  final Color plusSoft;
+
   static const light = FbColors(
     fog: Color(0xFFEEF1F4),
     paper: Color(0xFFFFFFFF),
@@ -71,6 +78,8 @@ class FbColors extends ThemeExtension<FbColors> {
     offline: Color(0xFF7C8794),
     offlineSoft: Color(0xFFE4E8EC),
     danger: Color(0xFFB93A2B),
+    plus: Color(0xFF0A7F62),
+    plusSoft: Color(0xFFDDF3EC),
   );
 
   static const dark = FbColors(
@@ -90,6 +99,8 @@ class FbColors extends ThemeExtension<FbColors> {
     offline: Color(0xFF7D8996),
     offlineSoft: Color(0xFF1F2933),
     danger: Color(0xFFFF8272),
+    plus: Color(0xFF45D3A6),
+    plusSoft: Color(0xFF12382F),
   );
 
   Color route(PeerConnection c) => switch (c) {
@@ -130,6 +141,8 @@ class FbColors extends ThemeExtension<FbColors> {
       offline: l(offline, other.offline),
       offlineSoft: l(offlineSoft, other.offlineSoft),
       danger: l(danger, other.danger),
+      plus: l(plus, other.plus),
+      plusSoft: l(plusSoft, other.plusSoft),
     );
   }
 }

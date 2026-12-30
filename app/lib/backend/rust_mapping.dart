@@ -7,6 +7,8 @@
 /// (docs/reference/core-api.md, "Data types" and "Errors").
 library;
 
+import 'dart:math';
+
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show PlatformInt64;
 
@@ -272,6 +274,16 @@ StorageUsage storageFromCore(FbStorageUsage u) => StorageUsage(
   lowSpace: u.lowSpace,
 );
 
+/// The latest time a [DateTime] can hold.
+const _maxTimeMs = 8640000000000000;
+
+Plan planFromCore(FbPlan p) => Plan(
+  expiresAt: DateTime.fromMillisecondsSinceEpoch(
+    min(p.expiresAtMs.toInt(), _maxTimeMs),
+  ),
+  relayFileCap: p.relayFileCap?.toInt(),
+);
+
 CleanupReport cleanupFromCore(FbCleanupReport r) => CleanupReport(
   files: r.files.toInt(),
   bytes: r.bytes.toInt(),
@@ -291,6 +303,7 @@ List<BackendEvent> eventsFromCore(
     TimelineChanged(item: item == null ? null : itemIdFromCore(item)),
   ],
   FbEvent_CircleChanged() => const [CircleChanged()],
+  FbEvent_PlanChanged() => const [PlanChanged()],
   FbEvent_StorageWarning(:final overLimit, :final lowSpace) => [
     StorageWarning(overLimit: overLimit, lowSpace: lowSpace),
   ],
@@ -380,7 +393,7 @@ List<BackendEvent> eventsFromCore(
       TimelineChanged(),
     ],
   ],
-  FbEvent_Lagged() => const [CircleChanged(), TimelineChanged()],
+  FbEvent_Lagged() => const [CircleChanged(), TimelineChanged(), PlanChanged()],
 };
 
 BackendException exceptionFromCore(FbError e) =>

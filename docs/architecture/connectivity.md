@@ -15,8 +15,10 @@ has its own document, [bluetooth.md](bluetooth.md).
 - **Relay**: an `iroh-relay` server that forwards encrypted QUIC packets when no direct path works.
 - **Slow link**: the relay or Bluetooth. Large files have rules on slow links (see
   [below](#slow-links-and-file-rules)).
-- **Server**: `ferrybeam-server`, which keeps device registrations, the mailbox and push tokens, and decides who may
-  use the official relay.
+- **Server**: `ferrybeam-server`, which keeps device registrations, the mailbox, push tokens and plans, and decides who
+  may use the official relay and how fast.
+- **Plan**: FerryBeam Plus. It covers a person's devices and raises the limits of the official relay (see
+  [below](#limits-of-the-free-official-relay)).
 
 ## Reaching a device
 
@@ -92,7 +94,7 @@ Members do not have to use the same relay: each device announces its own, and is
 
 ## The server's role
 
-The server is not needed for devices to talk to each other. It does four things, all over HTTPS with requests signed
+The server is not needed for devices to talk to each other. It does five things, all over HTTPS with requests signed
 by the device key (see [security.md](security.md#requests-to-the-server) and
 [server-api.md](../reference/server-api.md)):
 
@@ -107,7 +109,11 @@ by the device key (see [security.md](security.md#requests-to-the-server) and
    app registers a token (APNs), so the other devices rely on polling their mailbox. A device that wants a file from an
    offline member asks the server to send that member a `wake` push.
 4. **Relay admission**: `iroh-relay` calls `POST /internal/relay-auth` for every connecting client; the server admits
-   devices that are registered.
+   devices that are registered, and names a higher speed for those a plan covers.
+5. **Plans**: the server knows which devices a plan covers and until when. A device learns it from its registration
+   and remembers it until the plan ends. Every mailbox answer names the end of the plan; when that is news, the core
+   registers again. The rules are in
+   [server-api.md](../reference/server-api.md#plans).
 
 Under the `Offline` policy the core sends no request to any server.
 
@@ -144,8 +150,9 @@ time.
 Messages and roster updates travel on any path. File bytes have rules on slow links; a direct connection is never
 limited. The receiving device's `slow_files` setting decides (by default, files above 10 MiB wait for the user's
 agreement or a direct path), and on a shared relay (the official relay or iroh's public relays) files above 100 MiB
-never go over the relay at all. The path that counts is the one the sender sees, checked before every chunk, so a
-transfer moves on or holds back as the path changes. The full rules and states are in
+never go over the relay at all, unless a plan sets a higher limit for the official relay. The path that counts is the
+one the sender sees, checked before every chunk, so a transfer moves on or holds back as the path changes. The full
+rules and states are in
 [file-transfer.md](file-transfer.md#slow-links); wire details in [protocol.md](protocol.md#transfer-ferrybeamxfer3).
 
 ## Limits of the free official relay
@@ -156,6 +163,11 @@ transfer moves on or holds back as the path changes. The full rules and states a
 | Speed | 128 KiB/s per client connection, 256 KiB burst (data sent into the relay) | `iroh-relay` (`[limits.client.rx]`, set at deployment) |
 | File size over a shared relay | 100 MiB per file | The app and the core, on both ends of a transfer |
 | Mailbox | 16 KiB per envelope, 1 MiB per device, kept 7 days; request rate limits | `ferrybeam-server` (see [server-api.md](../reference/server-api.md#quotas-and-rate-limits)) |
+
+A plan raises the speed and the file size on the official relay; the server sets both values. The relay takes a
+connection's speed from the server when the device connects, so the core reconnects after a code was redeemed on the
+device; other devices get the speed when they next connect. File size is checked on both ends, so
+a larger file needs both devices to know of the plan.
 
 The relay sees only encrypted QUIC packets; the size cap is enforced by the clients because the relay cannot see
 files. Deployment settings are in [deployment.md](../operations/deployment.md).
@@ -169,9 +181,9 @@ measures it).
 
 - Every connection with a web device is on the relay, on both ends; it never becomes direct. Its state is `Relay`
   or `Offline`, and every file to or from it is on a slow link: files above the receiver's `slow_files` limit wait
-  for agreement, and on a shared relay files above 100 MiB never travel at all. The web page refuses to send such
-  files and says so about received ones; the app does not suggest a faster connection for a file whose other end is
-  a browser.
+  for agreement, and on a shared relay files above 100 MiB (or the higher limit of a plan) never travel at all. The
+  web page refuses to send such files and says so about received ones; the app does not suggest a faster connection
+  for a file whose other end is a browser.
 - Pairing codes it makes carry its relay URL and no direct addresses.
 - It is online only while its page is open; a closed page is an offline device and texts for it wait in the mailbox
   ([messaging.md](messaging.md)). It registers no push token, so the server cannot wake it.

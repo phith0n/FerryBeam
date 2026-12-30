@@ -725,6 +725,19 @@ class CleanupReport {
   final int keptForPeers;
 }
 
+/// The paid plan ("FerryBeam Plus") that covers this device. The server
+/// decides who is covered.
+@immutable
+class Plan {
+  const Plan({required this.expiresAt, this.relayFileCap});
+
+  final DateTime expiresAt;
+
+  /// Largest file in bytes over the official relay under the plan; `null`
+  /// means the built-in cap.
+  final int? relayFileCap;
+}
+
 /// Which relay servers the core uses. Whatever is chosen is used; there is
 /// no fallback to another one.
 enum RelayMode {
@@ -941,6 +954,11 @@ class PeerStateChanged extends BackendEvent {
 /// The core's `circle_changed` event.
 class CircleChanged extends BackendEvent {
   const CircleChanged();
+}
+
+/// The plan changed. Re-read with `plan`.
+class PlanChanged extends BackendEvent {
+  const PlanChanged();
 }
 
 class PairingRequested extends BackendEvent {

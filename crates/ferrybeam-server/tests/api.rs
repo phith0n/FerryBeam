@@ -28,6 +28,8 @@ async fn register_creates_then_updates() {
             platform: Platform::Android,
             push: Some(PushRegistration::fcm("token-1")),
             allow: vec![peer],
+            removed: Vec::new(),
+            left: false,
         })
         .await
         .unwrap();
@@ -65,6 +67,8 @@ async fn register_creates_then_updates() {
             platform: Platform::Android,
             push: None,
             allow: vec![],
+            removed: Vec::new(),
+            left: false,
         })
         .await
         .unwrap();
@@ -161,6 +165,8 @@ async fn register_respects_the_device_cap() {
             platform: Platform::Cli,
             push: None,
             allow: vec![],
+            removed: Vec::new(),
+            left: false,
         })
         .await
         .unwrap_err();
@@ -429,7 +435,7 @@ async fn mailbox_read_error_paths() {
     assert_eq!(response.status, 200);
     assert_eq!(
         response.json(),
-        serde_json::json!({"messages": [], "more": false})
+        serde_json::json!({"messages": [], "more": false, "plan_expires_at_ms": 0})
     );
 }
 
@@ -459,6 +465,7 @@ async fn mailbox_response_has_the_documented_json_shape() {
                 "payload_b64": "AQID",
             }],
             "more": false,
+            "plan_expires_at_ms": 0,
         })
     );
 }

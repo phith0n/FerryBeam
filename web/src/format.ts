@@ -95,6 +95,11 @@ export function formatDay(ms: number, now = Date.now()): string {
   }).format(ms);
 }
 
+/** "March 5, 2027": a date that is not about today. */
+export function formatDate(ms: number): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'long' }).format(ms);
+}
+
 /** The time today, "Yesterday", or the date: as a conversation list shows it. */
 export function formatListTime(ms: number, now = Date.now()): string {
   const diff = daysBetween(ms, now);
@@ -136,17 +141,17 @@ export function platformName(p: Platform | null): string {
 
 // ------------------------------------------------------------------ files
 
-/** Largest file a browser can transfer: the shared relay's cap. */
+/** Largest file a browser can transfer without a plan (`AppStore.maxFileBytes`): the shared relay's cap. */
 export const WEB_MAX_FILE_BYTES = 100 * 1024 * 1024;
 
 /** Pictures larger than this are never decoded in the page. */
 export const MAX_PREVIEW_BYTES = 50 * 1024 * 1024;
 
-/** Splits files into those the web version can send and those over `WEB_MAX_FILE_BYTES`. */
-export function splitByWebLimit<F extends { size: number }>(files: F[]): { ok: F[]; tooLarge: F[] } {
+/** Splits files into those the web version can send and those over `limit`. */
+export function splitByWebLimit<F extends { size: number }>(files: F[], limit: number): { ok: F[]; tooLarge: F[] } {
   return {
-    ok: files.filter((f) => f.size <= WEB_MAX_FILE_BYTES),
-    tooLarge: files.filter((f) => f.size > WEB_MAX_FILE_BYTES),
+    ok: files.filter((f) => f.size <= limit),
+    tooLarge: files.filter((f) => f.size > limit),
   };
 }
 

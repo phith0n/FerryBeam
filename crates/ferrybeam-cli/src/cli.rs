@@ -221,6 +221,13 @@ pub enum Command {
         #[serde(default)]
         everywhere: bool,
     },
+    /// Show the FerryBeam Plus plan that covers this device, if any
+    Plan,
+    /// Redeem a FerryBeam Plus activation code; the plan covers every device of the circle
+    Redeem {
+        /// Activation code
+        code: String,
+    },
     /// Show settings
     Settings,
     /// Change settings

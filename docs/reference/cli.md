@@ -152,6 +152,8 @@ How files travel and what the slow-link rules are: [file-transfer.md](../archite
 
 | Command | Description |
 |---|---|
+| `plan` | Shows whether a FerryBeam Plus plan covers this device, until when, and the file size it allows over the official relay if it sets one. A one-shot `plan` first asks the server (at most `--sync-timeout` seconds) and shows the last known plan when there is no answer. |
+| `redeem <CODE>` | Redeems an activation code and shows the resulting plan. It covers every device of the circle; the others learn it from the server. |
 | `settings` | Shows the settings. |
 | `set [--relay-policy P] [--slow-files F] [--auto-download-limit SIZE] [--relay R] [--server-url URL]` | Changes settings; prints the saved result. |
 | `run` | Long-running mode. |
@@ -197,8 +199,8 @@ accepted back by every command that takes an item ID:
   `{"ticket","expires_in_secs"}`, then the result); `send` (first the core's `send_preparing` events, at the start, at
   most every 0.5 s, and at the end, then the result).
 - Progress text goes to stderr in human mode only.
-- Nested core types (`DeviceInfo`, `Circle`, `Member`, `Settings`, `ServerStatus`, `StorageUsage`, `CleanupReport`,
-  `TimelineItem`, `PairingRequestInfo`, `Event`) have the core's JSON shapes; see
+- Nested core types (`DeviceInfo`, `Circle`, `Member`, `Settings`, `ServerStatus`, `Plan`, `StorageUsage`,
+  `CleanupReport`, `TimelineItem`, `PairingRequestInfo`, `Event`) have the core's JSON shapes; see
   [core-api.md §4](core-api.md#4-data-types) and [§6](core-api.md#6-events).
 - `delivered` (messages): `true` — no delivery is `waiting` any more; `false` — the wait timed out with messages still
   waiting (they stay queued); `null` — no wait (handled by `run`, a local-only `delete`, or a `delete --everywhere` with
@@ -231,15 +233,16 @@ accepted back by every command that takes an item ID:
 | `storage` | `StorageUsage` |
 | `cleanup` | `{"dry_run": bool, "report": CleanupReport}` |
 | `delete-stored` | `{"report": CleanupReport}` |
+| `plan` / `redeem` | `{"plan": Plan \| null}` (never `null` for `redeem`) |
 | `settings` / `set` | `Settings` (`set` returns the saved values) |
 | `stop` | `{"stopped": true}` |
-| `run` | First `{"event":"started","device": DeviceInfo,"port","pid"}`, then one core `Event` per line, finally `{"event":"stopped"}`. In human mode `run` prints one line per event: new and deleted items, delivery state changes of own messages, member and connection changes, pairing, download and upload progress (about every 2 s per transfer), errors. |
+| `run` | First `{"event":"started","device": DeviceInfo,"port","pid"}`, then one core `Event` per line, finally `{"event":"stopped"}`. In human mode `run` prints one line per event: new and deleted items, delivery state changes of own messages, member, connection and plan changes, pairing, download and upload progress (about every 2 s per transfer), errors. |
 
 ## 5. Errors and exit codes
 
 All core error codes ([core-api.md §7](core-api.md#7-errors)) pass through unchanged — for example `no_recipients`
-(no other member yet), `not_member` (a `--to` device is not a member), `too_large`, `insufficient_space`. A failed
-download reports the item's own `error_code`. The CLI adds:
+(no other member yet), `not_member` (a `--to` device is not a member), `invalid_code` (`redeem`), `too_large`,
+`insufficient_space`. A failed download reports the item's own `error_code`. The CLI adds:
 
 | Code | Meaning | Exit |
 |---|---|---|

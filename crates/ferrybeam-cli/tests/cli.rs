@@ -120,6 +120,11 @@ fn command_wire_shape_is_stable() {
     })
     .unwrap();
     assert_eq!(v["to"], serde_json::json!(["phone"]));
+    let v = serde_json::to_value(Command::Redeem {
+        code: "ABCD-EFGH".into(),
+    })
+    .unwrap();
+    assert_eq!(v, serde_json::json!({"cmd": "redeem", "code": "ABCD-EFGH"}));
     // Fields added later default when missing.
     let back: Command =
         serde_json::from_value(serde_json::json!({"cmd": "text", "text": ["hi"]})).unwrap();
@@ -201,6 +206,17 @@ fn json_shapes_one_shot() {
     );
     assert_eq!(v["relay"], serde_json::json!({"mode": "official"}));
     assert!(v["server_url"].is_null(), "unset = the official server");
+
+    // No plan, and no server to redeem a code with.
+    let (code, v) = fb(&dir, &["plan"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v, serde_json::json!({"plan": null}));
+    let (code, v) = fb(&dir, &["redeem", "ABCD-EFGH"]);
+    assert_eq!(code, 1, "{v}");
+    assert_eq!(v["error"]["code"], "unsupported");
+    let (code, v) = fb(&dir, &["redeem", " "]);
+    assert_eq!(code, 1, "{v}");
+    assert_eq!(v["error"]["code"], "invalid_code");
 
     // Storage: nothing kept yet; cleanup needs a condition.
     let (code, v) = fb(&dir, &["storage"]);
@@ -443,6 +459,13 @@ fn run_serves_one_shot_commands_and_rejects_bad_tokens() {
     assert_eq!(
         (code, v["error"]["code"].as_str()),
         (1, Some("no_recipients"))
+    );
+    let (code, v) = fb(&dir, &["plan"]);
+    assert_eq!((code, v), (0, serde_json::json!({"plan": null})));
+    let (code, v) = fb(&dir, &["redeem", "ABCD-EFGH"]);
+    assert_eq!(
+        (code, v["error"]["code"].as_str()),
+        (1, Some("unsupported"))
     );
     // A second `run` on the same directory is refused.
     let (code, v) = fb(&dir, &["run"]);

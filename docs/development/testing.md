@@ -69,7 +69,7 @@ server. None of them needs network access beyond loopback.
 | `reconnect.rs` | A peer that dies without a goodbye and comes straight back is not shut out by the stale connection. |
 | `lifecycle.rs` | Pairing answers racing shutdown, unreachable vs. interrupted pairings, quick shutdown, what a restart writes, cleared data meaning a new identity, releasing files on shutdown. |
 | `storage.rs` | Files kept inside the data directory: moving the data directory, export and cleanup, files handed over for sending, orphan sweeping, storage warnings. |
-| `server_mailbox.rs` | The built-in server client against an in-process `ferrybeam-server`: mailbox delivery without duplicates, push payloads, the allow list following membership, an unreachable or full server, rate limits, wake requests. |
+| `server_mailbox.rs` | The built-in server client against an in-process `ferrybeam-server`: mailbox delivery without duplicates, push payloads, the allow list following membership, an unreachable or full server, rate limits, wake requests; plans: redeeming, learning, remembering and losing one, reporting removed and leaving devices, the relay file cap. |
 | `ble.rs` | Bluetooth as the only transport, using an in-memory radio (range, ~100 KB/s, link cuts, adapter state); one device losing its network and leaving Bluetooth again. The long ones among these are ignored; run them after a change to connection policy: `cargo test -p ferrybeam-core --test ble -- --ignored` (8 minutes). |
 | `review_ble.rs`, `review_msgs.rs` | Security-review reproductions kept as regression tests; each `holds_*` test in `review_msgs.rs` asserts a protection. |
 | `shared.rs` | The process-wide shared node driven from plain threads, as JNI code calls it. |
@@ -94,9 +94,11 @@ rewritten.
 | `auth.rs` | Request signatures, timestamp window, nonce replay. |
 | `limits.rs` | Envelope and mailbox size, expiry and cleanup, rate limits, client address behind a reverse proxy. |
 | `relay_auth.rs` | The `iroh-relay` admission callback. |
+| `plan.rs` | Plans: which devices join and leave, the device limit, activation codes, what devices and the relay are told, a database from before plans. |
+| `admin.rs` | The operator commands of the binary, next to a running server; the invocations without a command. |
 | `fcm.rs`, `apns.rs` | The FCM HTTP v1 and APNs senders against mock Google / Apple servers (token exchange, request format, error handling). |
 | `lifecycle.rs` | Persistence across restarts. |
-| `log_redaction.rs` | No envelope content, full push token or relay token in logs (kept in its own test binary on purpose). |
+| `log_redaction.rs` | No envelope content, full push token, relay token or activation code in logs (kept in its own test binary on purpose). |
 
 ### `ferrybeam-cli/tests/cli.rs`
 
@@ -369,11 +371,13 @@ without touching its data, keys or single-instance lock:
 | Windows | "FerryBeam Dev" (amber icon; same `ferrybeam.exe` name) | The runner's `FB_TEST_HOOKS` macro gives it its own single-instance mutex, window title, tray tooltip, start-with-Windows entry, icon and version-info name, and Dart its own data directory `%LOCALAPPDATA%\FerryBeam-dev`, so it runs next to an installed FerryBeam. Several hooks instances can run side by side only with `--data-dir`. |
 | Linux | `app.ferrybeam.dev` ("FerryBeam Dev", amber icon; same `ferrybeam` program name) | `linux/CMakeLists.txt` switches the application ID (single instance, autostart file, icon) and defines the runner's `FB_TEST_HOOKS` macro; Dart uses the data directory `~/.local/share/app.ferrybeam.dev`. Several hooks instances can run side by side only with `--data-dir`. Built with `flutter build linux --dart-define=FB_TEST_HOOKS=true`. |
 
-Hooks builds never use the official relay or server. **Never give a hooks build to users.**
+Hooks builds never use the official relay or server. `build_test_hooks.ps1 -DevServer <url> -DevRelay <url>` builds
+them with a private stack in place of the official service (for example to try FerryBeam Plus).
+**Never give a hooks build to users.**
 
 | Script | Host | Produces (under `app/build/hooks/`) |
 |---|---|---|
-| `app/tool/build_test_hooks.ps1 [-SkipWindows] [-SkipAndroid] [-WindowsRelease]` | Windows | `windows/ferrybeam.exe` (debug, hooks), `windows-release/ferrybeam.exe` (release, hooks; for speed tests), `app-release-hooks.apk` (`app.ferrybeam.dev`), `app-release-default.apk` (`app.ferrybeam`, no hooks). Checks each APK's package name with `aapt2`. |
+| `app/tool/build_test_hooks.ps1 [-SkipWindows] [-SkipAndroid] [-WindowsRelease] [-DevServer <url> -DevRelay <url>]` | Windows | `windows/ferrybeam.exe` (debug, hooks), `windows-release/ferrybeam.exe` (release, hooks; for speed tests), `app-release-hooks.apk` (`app.ferrybeam.dev`), `app-release-default.apk` (`app.ferrybeam`, no hooks). Checks each APK's package name with `aapt2`. |
 | `app/tool/build_test_hooks.sh [--hooks-only\|--default-only]` | macOS / Linux | The two APKs, as above. Sources `scripts/env-macos.sh` on macOS and first checks that cargokit's Dart build tool can run. |
 | `app/tool/build_test_hooks_macos.sh [--skip-hooks] [--skip-default]` | macOS | `macos/FerryBeam.app` (dev flavour, hooks) and `macos-default/FerryBeam.app` (no hooks); verifies signatures and that the default build contains no hook strings. |
 | `app/tool/build_test_hooks_ios.sh [--skip-hooks] [--skip-default]` | macOS | `ios/Runner.app` (dev flavour, hooks) and `ios-default/Runner.app`; checks bundle IDs, hook strings and signatures and prints entitlements. Devices must be in the team's development provisioning profile. |

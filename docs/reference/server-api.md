@@ -2,14 +2,14 @@
 
 This is the reference for the HTTP API of `ferrybeam-server`, the official FerryBeam server. It is written for
 anyone implementing a client or checking the server's behaviour: request signing, every endpoint with its body,
-responses and errors, push delivery, the relay admission callback, quotas and rate limits, and the Rust client
+responses and errors, plans, push delivery, the relay admission callback, quotas and rate limits, and the Rust client
 in the `ferrybeam-api` crate. How to run the server is in [deployment.md](../operations/deployment.md); how the
 core library uses the server (when it registers, what it puts in envelopes) is in
 [messaging.md](../architecture/messaging.md) and [core-api.md](core-api.md).
 
 ## Overview
 
-The server is a lightweight intermediary. It never carries files. It does four things:
+The server is a lightweight intermediary. It never carries files. It does five things:
 
 - keeps a **registration** per device: its platform, an optional push token, and the devices allowed to deliver
   to it (the other members of its circle);
@@ -18,7 +18,8 @@ The server is a lightweight intermediary. It never carries files. It does four t
   format is described in [protocol.md](../architecture/protocol.md);
 - sends **push** messages (FCM for Android, APNs for iOS) when an envelope arrives or when another device asks to
   **wake** a device;
-- answers the admission callback of the official relay (`iroh-relay`), so that only registered devices can use it.
+- answers the admission callback of the official relay (`iroh-relay`), so that only registered devices can use it;
+- keeps **plans**: which devices have FerryBeam Plus, and until when (see [Plans](#plans)).
 
 Terms used below:
 
@@ -171,10 +172,11 @@ Match on `code`; `message` is for humans and may change.
 |---|---|---|
 | `unauthorized` | 401 | Authentication failed (see above); wrong or missing bearer token on the relay callback |
 | `forbidden` | 403 | Sender not in the recipient's allow list; registration refused because the server has reached `limits.max_devices` |
-| `not_found` | 404 | Recipient not registered; caller not registered (mailbox read and ack); unknown path |
+| `not_found` | 404 | Recipient not registered; caller not registered (mailbox read and ack, redeeming a code); unknown path |
+| `invalid_code` | 404 | The activation code is unknown, past its redeem-by date, used up, or was used for the caller's plan, which has ended; the answer does not say which |
 | `too_large` | 413 | Envelope above the envelope limit; any other body above 64 KiB |
 | `mailbox_full` | 409 | Storing the envelope would push the recipient's mailbox above its size limit |
-| `rate_limited` | 429 | Per-IP, per-device or wake rate limit; carries `Retry-After: <seconds>` |
+| `rate_limited` | 429 | Per-IP, per-device, wake or redeem rate limit; carries `Retry-After: <seconds>` |
 | `bad_request` | 400 | Malformed JSON, malformed recipient ID, invalid field value, empty envelope. Also used with status 405 (method not allowed) and 408 (request took longer than 30 seconds) |
 | `internal` | 500 | Server fault; the cause is logged, the client sees a generic message |
 
@@ -186,12 +188,13 @@ A client that receives a code it does not know should treat it as an unknown err
 | Method and path | Auth | Success |
 |---|---|---|
 | `GET /healthz` | none | `200 {"status":"ok"}` |
-| `PUT /v1/device` | signed | `200 {"created": bool, "limits": {...}}` |
+| `PUT /v1/device` | signed | `200 {"created": bool, "limits": {...}, "plan": {...}}` |
 | `DELETE /v1/device` | signed | `204`, no body |
 | `POST /v1/mailbox/{recipient}` | signed | `201 {"id": n}` |
-| `GET /v1/mailbox?limit=N` | signed | `200 {"messages": [...], "more": bool}` |
+| `GET /v1/mailbox?limit=N` | signed | `200 {"messages": [...], "more": bool, "plan_expires_at_ms": n}` |
 | `POST /v1/mailbox/ack` | signed | `200 {"deleted": n}` |
 | `POST /v1/wake/{recipient}` | signed | `202 {"queued": bool}` |
+| `POST /v1/plan/redeem` | signed | `200 {"plan": {...}}` |
 | `POST /internal/relay-auth` | bearer token | `200`, body `true` or `false` |
 
 ### `GET /healthz`
@@ -207,7 +210,9 @@ Creates or replaces the caller's registration.
 {
   "platform": "android",
   "push": {"provider": "fcm", "token": "<FCM registration token>"},
-  "allow": ["<device ID>", "..."]
+  "allow": ["<device ID>", "..."],
+  "removed": ["<device ID>", "..."],
+  "left": false
 }
 ```
 
@@ -223,6 +228,11 @@ Creates or replaces the caller's registration.
 - `allow`: device IDs allowed to deliver to and wake this device, normally the other members of the circle.
   Duplicates are removed and the caller's own ID is dropped; after that the list may hold at most
   `max_allow_entries` (default 64) IDs, otherwise `400`.
+- `removed` (optional): devices the caller knows were removed from its circle. They stop being covered by the caller's
+  [plan](#plans); it has no other effect. At most 512 IDs, otherwise `400`.
+- `left` (optional): `true` when the caller itself left its circle or was removed from it. It gives up its place in the
+  plan it has, and `removed` is ignored. A client sends it once: sent again later, it would end a plan the device got
+  in the meantime.
 
 Response `200`:
 
@@ -234,11 +244,19 @@ Response `200`:
     "max_mailbox_bytes": 1048576,
     "mailbox_ttl_secs": 604800,
     "max_allow_entries": 64
+  },
+  "plan": {
+    "expires_at_ms": 1798761600000,
+    "relay_file_cap_bytes": 1073741824
   }
 }
 ```
 
 `created` is `true` when the device was not registered before. `limits` are the server's effective quotas.
+
+`plan` is absent when no running [plan](#plans) covers the device. `expires_at_ms` is when the plan ends.
+`relay_file_cap_bytes` is the largest file the device sends or receives over the official relay; it is absent when the
+server sets none, and the app's built-in cap applies.
 
 Errors: `400` (field values), `403` when the server holds `limits.max_devices` registrations and this is a new
 device (existing devices can always update).
@@ -273,13 +291,16 @@ Returns the caller's unexpired envelopes in ascending `id` order. Reading does n
   "messages": [
     {"id": 42, "sender": "<device ID>", "received_at_ms": 1767225600000, "payload_b64": "<envelope, base64>"}
   ],
-  "more": false
+  "more": false,
+  "plan_expires_at_ms": 1798761600000
 }
 ```
 
 - `limit` defaults to 100; larger values are clamped to 500. `0`, negative or non-numeric values give `400`.
   Other query parameters are ignored.
 - `more` is `true` when envelopes remain after this page.
+- `plan_expires_at_ms` is when the caller's [plan](#plans) ends, `0` without a running plan. A device that knows
+  something else registers again to get the `plan` object.
 - `404` when the caller is not registered. A client should then register again (this happens, for example, when
   the server's database was lost or the device was removed for inactivity).
 
@@ -304,10 +325,27 @@ Asks the server to send `recipient` a `wake` push so that it comes online and co
   that token's push service, and the push was queued. `false` means there is nothing to wake it with. Delivery is
   never guaranteed either way.
 
+### `POST /v1/plan/redeem`
+
+```json
+{"code": "ABCDE-FGHJK-MNPQR"}
+```
+
+Applies an activation code to the caller's [plan](#plans), or starts one. Case, spaces and dashes in the code do not
+matter, `I` and `L` count as `1`, and `O` counts as `0`.
+
+- Response `200 {"plan": {...}}`: the caller's plan afterwards, in the same form as in the registration response.
+- A code that was already used for the caller's plan gets the same `200` again while the plan runs, and adds nothing: a
+  client whose answer got lost can simply repeat the request.
+- `404 invalid_code` when the code cannot be used; nothing changes then. `404 not_found` when the caller is not
+  registered.
+- Has its own rate limit per device (default 1 per minute, burst 5). Every attempt counts.
+
 ### `POST /internal/relay-auth`
 
-The admission callback of `iroh-relay` (its `access.http` mode). Not for clients. The relay calls it once for
-every connecting client, as a POST without body, with:
+The admission callback of `iroh-relay` (its `access.http` mode). Not for clients. The relay calls it for
+every connecting client, and again for each connected one at an interval set at deployment, as a POST without body,
+with:
 
 - `Authorization: Bearer <token>`: the shared secret, the server's `relay.auth_token`;
 - `X-Iroh-Endpoint-Id: <64 lowercase hex>`: the connecting endpoint, which is the device ID. The relay also sends
@@ -320,17 +358,48 @@ Server behaviour:
 - Valid token: `200`, `Content-Type: text/plain`, body `true` if the device is registered, `false` if it is not or
   the endpoint header is missing or malformed. A database error gives `500` (still a refusal, but visible as a
   fault).
+- For a registered device covered by a [plan](#plans), the answer also carries the speed at which the relay should read
+  from this client: `X-FB-Relay-Rx-Rate` (bytes per second) and `X-FB-Relay-Rx-Burst` (bytes). Each is left out when
+  its value in the server's `[plan]` configuration is 0; without a rate there is no burst either. A relay that does
+  not know the headers ignores them.
 - A successful check counts as activity for the device (see `device_inactive_days` below).
 - The token comparison is constant-time. The callback is not rate limited.
 - When `server.internal_listen` is set, `/internal/*` is served only on that listener and the public listener
   answers `404` for it.
 
 The relay admits a client only on status 200 with the exact body `true`; anything else, including a failed
-request, is a refusal. It does not cache the answer. Consequences for clients:
+request, is a refusal. It does not cache the answer. When it asks again about a connected client, status 200 with
+another body ends the connection, and without a usable answer (a failed request or another status) the connection stays
+as it is. Consequences for clients:
 
 - A device must register (`PUT /v1/device`) before it connects to the official relay.
-- While the server is unreachable, the relay refuses all new connections.
-- An established relay connection is not dropped when its device is unregistered; the next reconnect is refused.
+- While the server is unreachable, the relay refuses all new connections; established ones stay.
+- An established relay connection ends when its device is no longer admitted: the relay disconnects it the next time it
+  asks.
+- A plan that starts or ends changes the speed of an established connection the next time the relay asks.
+
+## Plans
+
+A plan (FerryBeam Plus) gives the devices it covers a higher speed on the official relay and a higher file size limit
+there. There are no accounts: a plan covers a group of devices. Two devices **belong together** when each has the other
+in its `allow` list.
+
+- A plan starts on the device that redeems an activation code, or that the operator grants one.
+- **Joining.** When a device registers, redeems a code or is granted days, it and the devices that belong with it join
+  the running plan of that device, or of a device that belongs with it. A device already covered by a running plan
+  stays in its own.
+- **Limit.** A plan covers at most 65 devices. A device beyond that is not covered; it joins at a later registration
+  once there is room.
+- **Leaving.** A device stops being covered only when it is reported: a device of the same plan names it in `removed`,
+  or it registers with `left`. The `allow` lists alone never take coverage away. A reported device joins again when it
+  and a covered device list each other, so one that a member still lists comes back until that member reports it too.
+- Unregistering a device, or its removal for inactivity, does not by itself end its coverage.
+- A code or a grant adds its days to the plan. A plan that has ended starts again from now with that device alone, and
+  the devices that belong with it join again. A code can be used for a set number of
+  different plans, once for each, and may have a last date for redeeming it.
+
+A device learns about a change from its next registration or mailbox read. The operator creates codes and grants
+or revokes plans with the commands of the `ferrybeam-server` binary.
 
 ## Push and wake
 
@@ -422,9 +491,11 @@ Clients learn the first four from the registration response.
 | Per IP (IPv6 per /64), `/v1/*` only | 600 per minute, burst 300 |
 | Per device | 300 per minute, burst 150 |
 | Wake, per sending device | 6 per minute, burst 6 |
+| Attempts to redeem a code, per device | 1 per minute, burst 5 |
 
 Rate limits are in-memory token buckets and reset when the server restarts. The relay itself limits each
-connection to 128 KiB/s; see [deployment.md](../operations/deployment.md#relay-configuration).
+connection to 128 KiB/s, or to the speed of the device's plan; see
+[deployment.md](../operations/deployment.md#relay-configuration).
 
 ## The `ferrybeam-api` Rust client
 
@@ -444,12 +515,13 @@ handed over.
 |---|---|---|
 | `Client::new(base_url, signer)`, `Client::builder(base_url, signer)` | | builder options: `timeout` (15 s), `connect_timeout` (8 s), `http_client(reqwest::Client)`, `auto_clock_sync(bool)` (on) |
 | `health()` | `GET /healthz` | `()` |
-| `register_device(&RegisterDeviceRequest)` | `PUT /v1/device` | `RegisterDeviceResponse { created, limits }` |
+| `register_device(&RegisterDeviceRequest)` | `PUT /v1/device` | `RegisterDeviceResponse { created, limits, plan }` |
 | `delete_device()` | `DELETE /v1/device` | `()` |
 | `post_envelope(recipient, bytes)` | `POST /v1/mailbox/{recipient}` | envelope ID (`u64`) |
-| `fetch_mailbox(Option<u32>)` | `GET /v1/mailbox` | `MailboxPage { messages, more }`; `MailboxMessage::payload()` decodes |
+| `fetch_mailbox(Option<u32>)` | `GET /v1/mailbox` | `MailboxPage { messages, more, plan_expires_at_ms }`; `MailboxMessage::payload()` decodes |
 | `ack_mailbox(up_to_id)` | `POST /v1/mailbox/ack` | `AckResponse { deleted }` |
 | `wake(recipient)` | `POST /v1/wake/{recipient}` | `WakeResponse { queued }` |
+| `redeem_code(code)` | `POST /v1/plan/redeem` | `RedeemResponse { plan }` |
 | `device_id()`, `base_url()`, `clock_offset_ms()` | | |
 
 - `base_url` must be an origin without a path. Redirects are not followed, because a redirected request would
@@ -460,8 +532,8 @@ handed over.
 - `ClientError` is `Api { status, code, message, retry_after }`, `Transport`, `InvalidBaseUrl` or
   `UnexpectedResponse`. `code()` gives the `ErrorCode` (`Unknown` when the body was not a FerryBeam error envelope,
   such as a proxy's error page), `retry_after()` the `Retry-After` value, and `is_retryable()` is `true` for
-  transport errors, `rate_limited` and 5xx. `mailbox_full`, `forbidden`, `not_found`, `too_large`, `bad_request`
-  and `unauthorized` are not worth retrying unchanged.
+  transport errors, `rate_limited` and 5xx. `mailbox_full`, `forbidden`, `not_found`, `invalid_code`, `too_large`,
+  `bad_request` and `unauthorized` are not worth retrying unchanged.
 - The crate also exports `paths` (path builders, so the signed path and the requested path cannot differ),
   `limits` (the default quotas) and the `auth` functions (`signing_input`, `sign_request`, `verify_request`) for
   other implementations and tests.

@@ -13,6 +13,7 @@ import {
   fileKind,
   isKeptPdf,
   formatBytes,
+  formatLimit,
   formatClock,
   formatDay,
   formatEta,
@@ -22,7 +23,6 @@ import {
   sameDay,
   showsAsPicture,
   splitByWebLimit,
-  WEB_MAX_FILE_BYTES,
   withoutBidiControls,
 } from '../format';
 import { showsPdf } from '../env';
@@ -269,7 +269,8 @@ function FileStatus(props: { item: FileItem }): JSX.Element {
       {t.useRelay}
     </button>
   );
-  const tooLarge = item.size > WEB_MAX_FILE_BYTES;
+  const limit = store.maxFileBytes;
+  const tooLarge = item.size > limit;
 
   switch (item.state) {
     case 'remote': {
@@ -277,7 +278,7 @@ function FileStatus(props: { item: FileItem }): JSX.Element {
         return (
           <div class="file-status">
             <div>{size}</div>
-            <div style={{ marginTop: '2px' }}>{t.fileTooLargeForWeb}</div>
+            <div style={{ marginTop: '2px' }}>{t.fileTooLargeForWeb(formatLimit(limit))}</div>
           </div>
         );
       }
@@ -366,7 +367,7 @@ function FileStatus(props: { item: FileItem }): JSX.Element {
             <span style={{ paddingTop: '3px' }}>
               <RouteGlyph state="relay" width={24} />
             </span>
-            <span>{tooLarge ? t.fileTooLargeForWeb : t.fileWaitingConfirm}</span>
+            <span>{tooLarge ? t.fileTooLargeForWeb(formatLimit(limit)) : t.fileWaitingConfirm}</span>
           </div>
           <div class="file-actions">
             {!tooLarge && sendNow}
@@ -736,9 +737,11 @@ function forwardAction(store: AppStore, items: TimelineItem[], label: string): M
 
 /** Asks which device, then sends the content there as new messages. */
 async function forward(store: AppStore, items: TimelineItem[]): Promise<void> {
-  const { tooLarge } = splitByWebLimit(items.filter(isFile));
+  const limit = store.maxFileBytes;
+  const { tooLarge } = splitByWebLimit(items.filter(isFile), limit);
   if (tooLarge.length > 0) {
-    toast(t.sendTooLargeForWeb(tooLarge.map((f) => `${displayName(f)} (${formatBytes(f.size)})`).join(', ')));
+    const names = tooLarge.map((f) => `${displayName(f)} (${formatBytes(f.size)})`).join(', ');
+    toast(t.sendTooLargeForWeb(formatLimit(limit), names));
     return;
   }
   const targets = store.forwardTargets(items);

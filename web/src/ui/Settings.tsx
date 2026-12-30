@@ -1,8 +1,9 @@
-// The settings page (app/lib/ui/settings/): this device's name, receiving
-// files, storage, the send key, appearance, the version, and signing this
-// browser out. Every row has one default and a person who never opens this
-// page gets the best behaviour. Theme, language and the send key belong to
-// this browser (state/prefs.ts); the rest is the device's (the core's).
+// The settings page (app/lib/ui/settings/): FerryBeam Plus, this device's
+// name, receiving files, storage, the send key, appearance, the version, and
+// signing this browser out. Every row has one default and a person who never
+// opens this page gets the best behaviour. Theme, language and the send key
+// belong to this browser (state/prefs.ts); the rest is the device's (the
+// core's).
 
 import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -16,6 +17,7 @@ import { RenameDialog } from './Devices';
 import { useKeyboardNorm, usePrefs, useStore } from './hooks';
 import { Icon } from './icons';
 import { ask, Spinner, toast } from './overlays';
+import { PlusCard } from './Plus';
 import { sendShortcut } from './send-key';
 
 const APPLE = isApplePlatform();
@@ -40,6 +42,8 @@ export function SettingsPage(): JSX.Element {
           <div class="page-head">
             <h1 class="t-title-l">{t.navSettings}</h1>
           </div>
+
+          <PlusCard />
 
           <h2 class="section-label">{t.thisDevice}</h2>
           <div class="paper">
@@ -190,7 +194,7 @@ function AutoDownloadRow(): JSX.Element {
   const [busy, setBusy] = useState(false);
   const settings = store.settings;
   const on = settings ? autoDownloadOn(settings) : true;
-  const detail = settings && on ? t.settingsAutoDownloadOn(formatLimit(autoDownloadUpTo(settings))) : on ? '' : t.settingsAutoDownloadOff;
+  const detail = settings && on ? t.settingsAutoDownloadOn(formatLimit(autoDownloadUpTo(settings, store.maxFileBytes))) : on ? '' : t.settingsAutoDownloadOff;
   return (
     <SwitchRow
       title={t.settingsAutoDownload}

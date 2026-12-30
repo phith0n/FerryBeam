@@ -2697,6 +2697,144 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'What’s new in {version}'**
   String updateNotesTitle(String version);
+
+  /// No description provided for @plusCardBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Faster transfers, larger files'**
+  String get plusCardBody;
+
+  /// No description provided for @plusOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Plus is on'**
+  String get plusOn;
+
+  /// No description provided for @plusActiveUntil.
+  ///
+  /// In en, this message translates to:
+  /// **'Active until {date}'**
+  String plusActiveUntil(String date);
+
+  /// No description provided for @plusHeadline.
+  ///
+  /// In en, this message translates to:
+  /// **'Send faster. Send bigger.'**
+  String get plusHeadline;
+
+  /// No description provided for @plusTagline.
+  ///
+  /// In en, this message translates to:
+  /// **'Smooth even across different networks'**
+  String get plusTagline;
+
+  /// No description provided for @plusFaster.
+  ///
+  /// In en, this message translates to:
+  /// **'Faster between networks'**
+  String get plusFaster;
+
+  /// No description provided for @plusFasterBody.
+  ///
+  /// In en, this message translates to:
+  /// **'When your devices aren’t on the same Wi-Fi, files arrive sooner.'**
+  String get plusFasterBody;
+
+  /// No description provided for @plusLarger.
+  ///
+  /// In en, this message translates to:
+  /// **'Larger files'**
+  String get plusLarger;
+
+  /// No description provided for @plusLargerBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Send larger files when your devices are on different networks.'**
+  String get plusLargerBody;
+
+  /// No description provided for @plusDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'All your devices'**
+  String get plusDevices;
+
+  /// No description provided for @plusDevicesBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn it on once. Paired devices get it too.'**
+  String get plusDevicesBody;
+
+  /// No description provided for @plusFreeNote.
+  ///
+  /// In en, this message translates to:
+  /// **'On the same Wi-Fi, FerryBeam is already at full speed, and free.'**
+  String get plusFreeNote;
+
+  /// No description provided for @plusHaveCode.
+  ///
+  /// In en, this message translates to:
+  /// **'I have an activation code'**
+  String get plusHaveCode;
+
+  /// No description provided for @plusFilesUpTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Files up to {size}'**
+  String plusFilesUpTo(String size);
+
+  /// No description provided for @plusOnDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'On all your devices'**
+  String get plusOnDevices;
+
+  /// No description provided for @plusAnotherCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter another code'**
+  String get plusAnotherCode;
+
+  /// No description provided for @plusCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Activation code'**
+  String get plusCode;
+
+  /// No description provided for @plusAddCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Another code extends the time.'**
+  String get plusAddCode;
+
+  /// No description provided for @plusTurnOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn on Plus'**
+  String get plusTurnOn;
+
+  /// No description provided for @plusExtend.
+  ///
+  /// In en, this message translates to:
+  /// **'Extend Plus'**
+  String get plusExtend;
+
+  /// No description provided for @plusCodeInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'This code isn’t valid. It may be mistyped, expired or already used.'**
+  String get plusCodeInvalid;
+
+  /// No description provided for @plusCodeFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The code couldn’t be checked. Check your internet connection and try again in a moment.'**
+  String get plusCodeFailed;
+
+  /// No description provided for @plusActivated.
+  ///
+  /// In en, this message translates to:
+  /// **'Your other devices get it automatically.'**
+  String get plusActivated;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

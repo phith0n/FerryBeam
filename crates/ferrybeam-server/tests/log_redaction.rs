@@ -1,5 +1,5 @@
 //! What does (not) end up in the logs: no envelope content, no full push
-//! token, no relay token.
+//! token, no relay token, no activation code.
 //!
 //! This test lives in its own test binary on purpose. It captures logs with a
 //! thread-local `tracing` subscriber, and `tracing` caches per-callsite
@@ -42,7 +42,7 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Capture {
 /// Single-threaded runtime so that the thread-local subscriber sees every
 /// task of the in-process server.
 #[tokio::test(flavor = "current_thread")]
-async fn logs_contain_neither_envelopes_nor_full_push_tokens() {
+async fn logs_contain_no_envelopes_full_push_tokens_or_activation_codes() {
     let capture = Capture::default();
     let subscriber = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::TRACE)
@@ -66,6 +66,32 @@ async fn logs_contain_neither_envelopes_nor_full_push_tokens() {
     server.push.wait_for(2).await;
     b.fetch_mailbox(None).await.unwrap();
     b.ack_mailbox(u64::MAX).await.unwrap();
+
+    // Activation codes: a good one, a wrong one, and a body that does not parse.
+    let good = ferrybeam_server::plan::generate_code().unwrap();
+    let typed = ferrybeam_server::plan::format_code(&good).to_lowercase();
+    let batch = ferrybeam_server::plan::NewCodes {
+        codes: vec![good.clone()],
+        days: 30,
+        max_uses: 1,
+        redeem_by_ms: None,
+        note: None,
+    };
+    let db = &server.server.state.db;
+    db.create_codes(batch, server.now_ms()).await.unwrap();
+    a.redeem_code(&typed).await.unwrap();
+    a.redeem_code("WRONG-CODE-THAT-MUST-NOT-BE-LOGGED")
+        .await
+        .unwrap_err();
+    server
+        .raw()
+        .send_signed_now(
+            &DeviceKey::generate(),
+            "POST",
+            "/v1/plan/redeem",
+            format!(r#"{{"code":["{typed}"]}}"#).into_bytes(),
+        )
+        .await;
 
     // Failure paths log too: an invalid token being cleared, a bad signature,
     // a malformed registration.
@@ -113,6 +139,14 @@ async fn logs_contain_neither_envelopes_nor_full_push_tokens() {
     assert!(
         !logs.contains(&hex::encode(&envelope)),
         "envelope (hex) leaked into the logs"
+    );
+    assert!(logs.contains("code redeemed"), "{logs}");
+    let lower = logs.to_lowercase();
+    assert!(
+        !lower.contains(&good.to_lowercase())
+            && !lower.contains(&typed)
+            && !lower.contains("wrongcodethat"),
+        "activation code leaked into the logs"
     );
     assert!(
         !logs.contains(common::RELAY_TOKEN),

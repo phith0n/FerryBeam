@@ -105,8 +105,11 @@ Future<void> main(List<String> args) async {
     final rust = RustBackend(
       // Builds with test hooks never touch FerryBeam's official relay or
       // server: left at its default, the relay is iroh's public one and no
-      // server is used (the settings page still shows the default).
-      officialServices: !kTestHooks,
+      // server is used (the settings page still shows the default). With a
+      // development stack ([kDevStack]) that one is the official service.
+      officialServices: !kTestHooks || kDevStack,
+      officialRelay: kDevStack ? kDevRelay : null,
+      officialServer: kDevStack ? kDevServer : null,
       keyEncryptionKey: env.keyEncryptionKey,
       // The core's mDNS opens its own multicast socket on UDP 5353, which an
       // iOS app may only do with Apple's multicast entitlement (not granted

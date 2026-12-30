@@ -595,6 +595,74 @@ void main() {
     });
   }
 
+  // ---------------------------------------------------------------- plus
+  // FerryBeam Plus: the card in Settings, the page and the code sheet.
+  for (final look in [_Look.android, _Look.windows]) {
+    for (final locale in ['en', 'zh']) {
+      for (final theme in [ThemeMode.light, ThemeMode.dark]) {
+        final t =
+            '${look == _Look.android ? 'phone' : 'wide'}-$locale-${theme.name}';
+
+        Future<void> shot(
+          WidgetTester tester,
+          String name, {
+          bool on = false,
+          List<String> tap = const [],
+          String? error,
+        }) => _shoot(
+          tester,
+          name: 'plus/$name-$t',
+          look: look,
+          locale: locale,
+          theme: theme,
+          tab: 2,
+          act: (tester, backend) async {
+            if (on) {
+              await tester.runAsync(() async {
+                backend.simulatePlan(
+                  Plan(
+                    expiresAt: DateTime(2027, 12, 28),
+                    relayFileCap: 1 << 30,
+                  ),
+                );
+                await Future<void>.delayed(const Duration(milliseconds: 50));
+              });
+              await _settle(tester);
+            }
+            for (final key in tap) {
+              // A code is typed before it is sent.
+              if (key == 'plus-activate') {
+                backend.redeemError = error;
+                await tester.enterText(
+                  find.byKey(const ValueKey('plus-code')),
+                  'FERRY-7K2Q-9XMD',
+                );
+                await tester.pump();
+              }
+              await _tapKey(tester, key);
+            }
+          },
+        );
+
+        testWidgets('plus $t', (tester) async {
+          await shot(tester, '1-settings-off');
+          await shot(tester, '2-settings-on', on: true);
+          await shot(tester, '3-page-off', tap: ['open-plus']);
+          await shot(tester, '4-code', tap: ['open-plus', 'plus-enter-code']);
+          await shot(tester, '5-page-on', on: true, tap: ['open-plus']);
+          const redeem = ['open-plus', 'plus-enter-code', 'plus-activate'];
+          await shot(
+            tester,
+            '6-code-refused',
+            tap: redeem,
+            error: 'invalid_code',
+          );
+          await shot(tester, '7-just-activated', tap: redeem);
+        });
+      }
+    }
+  }
+
   // ----------------------------------------------------------------- p2p
   // The conversations, as an Android phone and a
   // Windows computer show them. Chinese, light.
